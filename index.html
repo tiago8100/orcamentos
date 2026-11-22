@@ -356,7 +356,7 @@
 
 <script>
 'use strict';
-const APP_VERSION='3.7';
+const APP_VERSION='3.7.1';
 /* ---------- ligação ao Supabase (valores públicos; a segurança está nas regras da base de dados) ---------- */
 const SB_URL='https://omolyswdppccrxsdcpgb.supabase.co';
 const SB_KEY='sb_publishable_j8Yh8fq3r5pgtYWMdeh16Q_1QnIGWvP';
@@ -476,7 +476,7 @@ async function dbDel(id){
   const {error,count}=await sb.from('orcamentos').delete({count:'exact'}).eq('id',id);
   if (error) throw error;
   if (!count) throw new Error('Sem permissão para apagar este orçamento.');
-  if (d && d.fotos.length) await sb.storage.from('fotos').remove(d.fotos.map(f=>f.path));
+  if (d && d.fotos.length){ await sb.storage.from('fotos').remove(d.fotos.flatMap(f=>[f.path, thumbPath(f.path)])); d.fotos.forEach(f=>cacheDel(f.path)); }
   docsCache?.delete(id);
 }
 function canDelete(d){
@@ -488,20 +488,49 @@ function canDelete(d){
 }
 /* fotos no armazenamento privado "fotos" */
 const fotoCache=new Map();
-async function fotoBlob(f){
-  if (f.blob) return f.blob;
-  if (fotoCache.has(f.path)) return fotoCache.get(f.path);
-  const {data,error}=await sb.storage.from('fotos').download(f.path);
-  if (error) throw error;
-  fotoCache.set(f.path,data); return data;
+/* Fotos: ficam guardadas no telemóvel (Cache Storage) depois da 1.ª vez — o caminho de cada foto nunca muda. */
+const FOTO_CACHE='fotos-v1', FOTO_MAX=400;
+const thumbPath=p=>p.replace(/\.jpg$/i,'')+'_t.jpg';
+const semThumb=new Set((()=>{ try{ return JSON.parse(localStorage.getItem('semThumb')||'[]'); }catch{ return []; } })());
+const fotoKey=p=>new Request('https://fotos.cache/'+encodeURI(p));
+async function cacheGet(p){ try{ const c=await caches.open(FOTO_CACHE), r=await c.match(fotoKey(p)); return r ? await r.blob() : null; }catch{ return null; } }
+async function cachePut(p,b){
+  try{ const c=await caches.open(FOTO_CACHE); await c.put(fotoKey(p), new Response(b,{headers:{'Content-Type':'image/jpeg'}}));
+    if (Math.random()<0.1){ const ks=await c.keys(); for (const k of ks.slice(0, Math.max(0, ks.length-FOTO_MAX))) await c.delete(k); } }catch{}
+}
+async function cacheDel(p){ try{ const c=await caches.open(FOTO_CACHE); await c.delete(fotoKey(p)); await c.delete(fotoKey(thumbPath(p))); }catch{} }
+async function baixa(p){
+  if (fotoCache.has(p)) return fotoCache.get(p);
+  let b=await cacheGet(p);
+  if (!b){ const {data,error}=await sb.storage.from('fotos').download(p); if (error) throw error; b=data; cachePut(p,b); }
+  fotoCache.set(p,b); return b;
+}
+async function fotoBlob(f){ if (f.blob) return f.blob; return baixa(f.path); }
+/* miniatura (~20 KB); fotos antigas não têm → usa a foto completa */
+async function fotoThumb(f){
+  if (f.thumb) return f.thumb;
+  if (f.blob || semThumb.has(f.path) || fotoCache.has(f.path)) return fotoBlob(f);
+  try{ return await baixa(thumbPath(f.path)); }
+  catch{ semThumb.add(f.path); try{ localStorage.setItem('semThumb', JSON.stringify([...semThumb].slice(-500))); }catch{} return fotoBlob(f); }
+}
+async function fazThumb(blob){
+  const img=await loadImg(blob), sc=Math.min(1, 360/Math.max(img.naturalWidth,img.naturalHeight));
+  const c=document.createElement('canvas'); c.width=Math.round(img.naturalWidth*sc); c.height=Math.round(img.naturalHeight*sc);
+  c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+  return new Promise(r=>c.toBlob(r,'image/jpeg',0.7));
 }
 async function uploadFoto(docId, blob){
   const path=`${docId}/${uid()}.jpg`;
-  const {error}=await sb.storage.from('fotos').upload(path, blob, {contentType:'image/jpeg'});
+  const st=sb.storage.from('fotos');
+  const thumb=await fazThumb(blob).catch(()=>null);
+  const [{error}]=await Promise.all([
+    st.upload(path, blob, {contentType:'image/jpeg'}),
+    thumb ? st.upload(thumbPath(path), thumb, {contentType:'image/jpeg'}).catch(()=>({})) : Promise.resolve({})]);
   if (error) throw error;
-  fotoCache.set(path,blob); return {path, blob};
+  fotoCache.set(path,blob); cachePut(path,blob); if (thumb){ fotoCache.set(thumbPath(path),thumb); cachePut(thumbPath(path),thumb); }
+  return {path, blob, thumb};
 }
-async function removeFoto(f){ await sb.storage.from('fotos').remove([f.path]); fotoCache.delete(f.path); }
+async function removeFoto(f){ await sb.storage.from('fotos').remove([f.path, thumbPath(f.path)]); fotoCache.delete(f.path); cacheDel(f.path); }
 /* orçamento sem nada preenchido (ex.: manual aberto e abandonado) */
 function isBlank(d){
   return !d.fotos.length && !['matricula','marca','modelo','kms','cliente','oficina','nipc','morada','assinatura','observacoes','mo_horas','mo_preco_hora','mo_total','material_escrito','total_escrito'].some(k=>d[k]!=null&&d[k]!=='')
@@ -523,15 +552,22 @@ function loadImg(blob){
 /* PDF → imagem: as páginas (até 4) ficam umas por baixo das outras numa só imagem. */
 const isPdf=f=>f && (f.type==='application/pdf' || /\.pdf$/i.test(f.name||''));
 let pdfjs=null;
-async function pdfToImage(file){
+const PDFJS='https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/';
+async function carregaPdfjs(){
   if (!pdfjs){
-    pdfjs=await import('https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs');
-    pdfjs.GlobalWorkerOptions.workerSrc='https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs';
+    pdfjs=await import(PDFJS+'pdf.min.mjs');
+    pdfjs.GlobalWorkerOptions.workerSrc=PDFJS+'pdf.worker.min.mjs';
   }
+  return pdfjs;
+}
+/* pré-carrega o leitor de PDF uns segundos depois de a app abrir (fica guardado pelo service worker) */
+setTimeout(()=>{ if (navigator.onLine!==false) carregaPdfjs().then(()=>fetch(PDFJS+'pdf.worker.min.mjs').catch(()=>{})).catch(()=>{}); }, 6000);
+async function pdfToImage(file){
+  await carregaPdfjs();
   const doc=await pdfjs.getDocument({data:new Uint8Array(await file.arrayBuffer())}).promise;
   const n=Math.min(doc.numPages,4);
   if (doc.numPages>4) toast(`O PDF tem ${doc.numPages} páginas; só leio as 4 primeiras.`);
-  const W=1600, pages=[];
+  const W=1400, pages=[];
   for (let i=1;i<=n;i++){
     const pg=await doc.getPage(i), v0=pg.getViewport({scale:1}), v=pg.getViewport({scale:W/v0.width});
     const c=document.createElement('canvas'); c.width=Math.round(v.width); c.height=Math.round(v.height);
@@ -539,7 +575,7 @@ async function pdfToImage(file){
     await pg.render({canvasContext:ctx, viewport:v}).promise; pages.push(c);
   }
   const H=pages.reduce((a,c)=>a+c.height,0), out=document.createElement('canvas');
-  const sc=Math.min(1, 6000/H); out.width=Math.round(W*sc); out.height=Math.round(H*sc);
+  const sc=Math.min(1, 5000/H); out.width=Math.round(W*sc); out.height=Math.round(H*sc);
   const o=out.getContext('2d'); o.fillStyle='#fff'; o.fillRect(0,0,out.width,out.height);
   let y=0; for (const c of pages){ o.drawImage(c,0,y,c.width*sc,c.height*sc); y+=c.height*sc; }
   return new Promise(r=>out.toBlob(r,'image/jpeg',0.85));
@@ -1260,7 +1296,7 @@ function renderThumbs(){
   if (!cur.fotos.length){ t.append(h('p',{class:'muted',style:'margin:0'},'Sem fotos.')); return; }
   cur.fotos.forEach((f,i)=>{
     const img=h('img',{alt:'Foto '+(i+1),onclick:()=>openViewer(i),style:'width:80px;background:var(--bg)'}); t.append(img);
-    fotoBlob(f).then(b=>{ const u=URL.createObjectURL(b); thumbURLs.push(u); img.src=u; img.style.width=''; }).catch(()=>{ img.alt='⚠️'; });
+    fotoThumb(f).then(b=>{ const u=URL.createObjectURL(b); thumbURLs.push(u); img.src=u; img.style.width=''; }).catch(()=>{ img.alt='⚠️'; });
   });
 }
 async function addPhotoInput(e){
@@ -1873,7 +1909,7 @@ async function cleanPhotos(list){
     for (const d of list){
       const {error}=await sb.from('orcamentos').update({fotos:[]}).eq('id',d.id);
       if (error) throw error;
-      await sb.storage.from('fotos').remove(d.fotos.map(f=>f.path)); d.fotos=[]; ok++;
+      await sb.storage.from('fotos').remove(d.fotos.flatMap(f=>[f.path, thumbPath(f.path)])); d.fotos.forEach(f=>cacheDel(f.path)); d.fotos=[]; ok++;
     }
   }catch(e){ toast(errMsg(e)); }
   busy(false); toast(`Fotos apagadas em ${ok} orçamento(s).`); renderSpace(); $('#btnCleanFind').click();
