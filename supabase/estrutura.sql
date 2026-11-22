@@ -327,3 +327,27 @@ begin
 end $$;
 revoke all on function public.eliminar_utilizador(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.eliminar_utilizador(uuid, uuid) to service_role;
+
+-- ---------- 8. Registo das leituras (tempos e erros, para o diagnóstico do administrador) ----------
+create table if not exists public.leituras (
+  id          bigint generated always as identity primary key,
+  em          timestamptz not null default now(),
+  utilizador  uuid,
+  fonte       text,          -- quem respondeu: gemini-flash-latest, gemini-flash-lite-latest, mistral
+  estado      int,           -- 200 = ok; outro = erro
+  ms          int,           -- tempo total no servidor
+  erro        text,
+  detalhe     jsonb          -- cada tentativa da "corrida"
+);
+create index if not exists leituras_em on public.leituras (em desc);
+alter table public.leituras enable row level security;
+drop policy if exists "admin vê leituras" on public.leituras;
+create policy "admin vê leituras" on public.leituras for select to authenticated using (public.e_admin());
+grant select on public.leituras to authenticated;
+grant insert, select on public.leituras to service_role;
+revoke all on public.leituras from anon;
+-- só o servidor (chave de serviço) escreve; ao fim de 90 dias os registos são apagados ao ler a lista
+create or replace function public.limpa_leituras() returns trigger language plpgsql security definer set search_path = public as $$
+begin delete from leituras where em < now() - interval '90 days'; return null; end $$;
+drop trigger if exists leituras_limpa on public.leituras;
+create trigger leituras_limpa after insert on public.leituras for each statement execute function public.limpa_leituras();

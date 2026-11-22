@@ -1,6 +1,7 @@
 // Orçamentos Auto — função do servidor (no Supabase chama-se "quick-processor")
 // 1) Leitura das folhas: envia o pedido da app ao Gemini (segredo GEMINI_API_KEY).
-//    Se o Gemini estiver ocupado, usa a Mistral como reserva (segredo MISTRAL_API_KEY, opcional).
+//    Se o Gemini demorar ou estiver ocupado, lança também a Mistral (segredo MISTRAL_API_KEY, opcional)
+//    e o modelo leve do Gemini, e devolve a primeira resposta boa. Cada leitura fica registada na tabela leituras.
 // 2) Gestão de utilizadores (só administradores): criar, repor password, desativar, reativar e eliminar.
 // As chaves nunca chegam aos telemóveis.
 
@@ -102,36 +103,99 @@ Deno.serve(async (req) => {
   // 2. Gestão de utilizadores
   if (payload.action) return adminAction(user.id, payload);
 
-  // 3. Leitura da folha: Gemini; se estiver ocupado, Mistral como reserva (se houver a chave MISTRAL_API_KEY)
+  // 3. Leitura da folha — "corrida": começa pelo Gemini; se não responder em HEDGE_MS (ou der erro passageiro),
+  //    lança também a Mistral e o modelo leve do Gemini, e fica com a primeira resposta boa.
+  const t0 = Date.now();
   const fornecedor = String(payload.fornecedor || "auto");
   const temMistral = !!Deno.env.get("MISTRAL_API_KEY");
-  if (fornecedor === "mistral") {
-    if (!temMistral) return json({ error: { message: "Falta configurar o segredo MISTRAL_API_KEY no Supabase." } }, 500);
-    return lerMistral(payload.body as GemBody);
-  }
   const key = Deno.env.get("GEMINI_API_KEY");
+  const body = payload.body as GemBody;
+  if (fornecedor === "mistral" && !temMistral) return json({ error: { message: "Falta configurar o segredo MISTRAL_API_KEY no Supabase." } }, 500);
   if (!key && !temMistral) return json({ error: { message: "Falta configurar o segredo GEMINI_API_KEY no Supabase." } }, 500);
-  let gStatus = 503, gText = '{"error":{"message":"Sem chave do Gemini"}}';
-  if (key) {
-    const model = String(payload.model || "gemini-flash-latest").replace(/^models\//, "").replace(/[^a-zA-Z0-9.\-]/g, "");
+  const modelo = String(payload.model || "gemini-flash-latest").replace(/^models\//, "").replace(/[^a-zA-Z0-9.\-]/g, "");
+  const leve = /lite/i.test(modelo) ? "gemini-flash-latest" : "gemini-flash-lite-latest";
+  const ctl = new AbortController();
+
+  const gemini = async (m: string): Promise<Res> => {
+    const t = Date.now();
     try {
-      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-        body: JSON.stringify(payload.body ?? {}),
+      const r = await fetchLimite(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, {
+        method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": key! }, body: JSON.stringify(body ?? {}),
+      }, GEMINI_MS, ctl.signal);
+      return { ok: r.ok, status: r.status, text: await r.text(), fonte: m, ms: Date.now() - t };
+    } catch (e) {
+      const tempo = (e as Error).name === "TimeoutError";
+      return { ok: false, status: tempo ? 504 : 503, text: erroTxt(tempo ? `O ${m} não respondeu em ${GEMINI_MS / 1000} s.` : "Sem ligação ao Gemini: " + e), fonte: m, ms: Date.now() - t };
+    }
+  };
+  const mistral = async (): Promise<Res> => { const t = Date.now(); const r = await lerMistral(body, ctl.signal); return { ...r, ms: Date.now() - t }; };
+
+  const res = await new Promise<{ ok?: Res; erros: Res[] }>((fim) => {
+    const erros: Res[] = [];
+    let ativos = 0, acabou = false, mistralFoi = false, leveFoi = false;
+    let hedge: number | undefined;
+    const termina = (ok?: Res) => { if (acabou) return; acabou = true; clearTimeout(hedge); fim({ ok, erros }); };
+    const verifica = () => { if (ativos === 0 && hedge === undefined) termina(); };
+    const lanca = (p: Promise<Res>) => {
+      ativos++;
+      p.then((r) => {
+        ativos--;
+        if (acabou) return;
+        if (r.ok) return termina(r);
+        erros.push(r);
+        // erro que não é de sobrecarga no modelo principal (ex.: configuração do raciocínio): a app trata
+        if (r.fonte === modelo && !passageiro(r.status)) return termina();
+        reserva();
+        verifica();
       });
-      gStatus = r.status; gText = await r.text();
-    } catch (e) { gStatus = 503; gText = JSON.stringify({ error: { message: "Sem ligação ao Gemini: " + e } }); }
-  }
-  const passageiro = [429, 500, 502, 503, 504].includes(gStatus);
-  if (passageiro && temMistral && fornecedor !== "gemini") {
-    const m = await lerMistral(payload.body as GemBody);
-    if (m.ok) return m;
-    const mj = await m.json().catch(() => ({}));
-    return json({ error: { message: "O Gemini e a Mistral (reserva) estão ocupados neste momento. " + (mj?.error?.message ?? "") } }, gStatus);
-  }
-  return json(gText, gStatus);
+    };
+    const reserva = () => {
+      clearTimeout(hedge); hedge = undefined;
+      if (fornecedor === "gemini" || fornecedor === "mistral") return;
+      if (temMistral && !mistralFoi) { mistralFoi = true; lanca(mistral()); }
+      if (key && !leveFoi) { leveFoi = true; lanca(gemini(leve)); }
+    };
+    if (fornecedor === "mistral" || !key) { mistralFoi = true; lanca(mistral()); return; }
+    lanca(gemini(modelo));
+    if (fornecedor !== "gemini") hedge = setTimeout(() => { hedge = undefined; reserva(); }, HEDGE_MS);
+  });
+  ctl.abort();   // cancela os pedidos que ainda estiverem a correr
+
+  // registo da leitura (para o diagnóstico no ecrã de administração)
+  const fim = res.ok ?? res.erros.find((e) => e.fonte === modelo) ?? res.erros[0];
+  regista({
+    utilizador: user.id, fonte: res.ok ? res.ok.fonte : null, estado: res.ok ? 200 : (fim?.status ?? 0), ms: Date.now() - t0,
+    erro: res.ok ? null : resumoErro(fim?.text ?? ""),
+    detalhe: [...res.erros, ...(res.ok ? [res.ok] : [])].map((r) => ({ fonte: r.fonte, estado: r.status, ms: r.ms, erro: r.ok ? undefined : resumoErro(r.text) })),
+  });
+
+  if (res.ok) return json(res.ok.text, 200);
+  if (!fim) return json({ error: { message: "Sem resposta dos serviços de leitura." } }, 503);
+  if (!passageiro(fim.status)) return json(fim.text, fim.status);
+  const varios = res.erros.length > 1 ? "O Gemini" + (temMistral ? " e a Mistral estão ocupados" : " está ocupado") + " neste momento. " : "";
+  return json({ error: { message: varios + res.erros.map((e) => `${e.fonte}: ${resumoErro(e.text)}`).join(" · ") } }, fim.status);
 });
+
+/* ---------- utilitários da leitura ---------- */
+type Res = { ok: boolean; status: number; text: string; fonte: string; ms?: number };
+const HEDGE_MS = Number(Deno.env.get("LEITURA_HEDGE_MS")) || 12000;     // espera pelo Gemini antes de lançar a reserva
+const GEMINI_MS = Number(Deno.env.get("LEITURA_GEMINI_MS")) || 50000;    // tempo máximo de cada pedido ao Gemini
+const MISTRAL_MS = Number(Deno.env.get("LEITURA_MISTRAL_MS")) || 50000;   // tempo máximo de cada pedido à Mistral
+const passageiro = (st: number) => [0, 408, 429, 500, 502, 503, 504].includes(st);
+const erroTxt = (m: string) => JSON.stringify({ error: { message: m } });
+function resumoErro(t: string): string {
+  try { const j = JSON.parse(t); return String(j.error?.message ?? j.message ?? t).slice(0, 200); } catch { return String(t).slice(0, 200); }
+}
+async function fetchLimite(url: string, init: RequestInit, ms: number, pai: AbortSignal): Promise<Response> {
+  return await fetch(url, { ...init, signal: AbortSignal.any([pai, AbortSignal.timeout(ms)]) });
+}
+function regista(linha: Record<string, unknown>) {
+  if (!serviceKey()) return;
+  const p = fetch(`${URL_SB}/rest/v1/leituras`, { method: "POST", headers: { ...svcHeaders(), Prefer: "return=minimal" }, body: JSON.stringify(linha) })
+    .then(() => {}, () => {});
+  // deixa o registo terminar depois de responder à app
+  (globalThis as any).EdgeRuntime?.waitUntil?.(p);
+}
 
 /* ---------- Mistral (reserva) ---------- */
 type GemPart = { text?: string; inline_data?: { mime_type: string; data: string }; inlineData?: { mimeType: string; data: string } };
@@ -152,7 +216,7 @@ function paraJsonSchema(s: any): any {
   return out;
 }
 
-async function lerMistral(body: GemBody): Promise<Response> {
+async function lerMistral(body: GemBody, sinal: AbortSignal): Promise<Res> {
   const key = Deno.env.get("MISTRAL_API_KEY")!;
   const parts = body?.contents?.[0]?.parts ?? [];
   const texto = parts.filter((p) => p.text).map((p) => p.text).join("\n");
@@ -168,27 +232,31 @@ async function lerMistral(body: GemBody): Promise<Response> {
     for (const rf of schema ? [{ type: "json_schema", json_schema: { name: "orcamento", schema, strict: false } }, { type: "json_object" }] : [{ type: "json_object" }]) {
       let r: Response;
       try {
-        r = await fetch("https://api.mistral.ai/v1/chat/completions", {
+        r = await fetchLimite("https://api.mistral.ai/v1/chat/completions", {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
           body: JSON.stringify({ model: modelo, temperature: 0, response_format: rf,
             messages: [{ role: "user", content: [{ type: "text", text: prompt }, ...imagens] }] }),
-        });
-      } catch (e) { ult = { status: 503, text: "Sem ligação à Mistral: " + e }; break; }
+        }, MISTRAL_MS, sinal);
+      } catch (e) {
+        const tempo = (e as Error).name === "TimeoutError";
+        // sem resposta: não vale a pena tentar outro modelo da Mistral (a app está à espera)
+        return { ok: false, status: tempo ? 504 : 503, fonte: "mistral", text: erroTxt(tempo ? `A Mistral não respondeu em ${MISTRAL_MS / 1000} s.` : "Sem ligação à Mistral: " + e) };
+      }
       const t = await r.text();
       if (r.ok) {
         const j = JSON.parse(t);
         let out = String(j.choices?.[0]?.message?.content ?? "");
         out = out.replace(/^\s*```(?:json)?\s*/i, "").replace(/\s*```\s*$/, "");
         // devolve no mesmo formato do Gemini, para a app não ter de mudar
-        return json({ candidates: [{ content: { parts: [{ text: out }] }, finishReason: j.choices?.[0]?.finish_reason }],
-          modelVersion: `${j.model || modelo} (Mistral, reserva)`, usageMetadata: {} });
+        return { ok: true, status: 200, fonte: "mistral", text: JSON.stringify({ candidates: [{ content: { parts: [{ text: out }] }, finishReason: j.choices?.[0]?.finish_reason }],
+          modelVersion: `${j.model || modelo} (Mistral, reserva)`, usageMetadata: {} }) };
       }
       ult = { status: r.status, text: t };
-      if (r.status === 401) return json({ error: { message: "A chave da Mistral (MISTRAL_API_KEY) não é válida." } }, 500);
+      if (r.status === 401) return { ok: false, status: 500, fonte: "mistral", text: erroTxt("A chave da Mistral (MISTRAL_API_KEY) não é válida.") };
       if (r.status !== 400 && r.status !== 422) break;   // formato não aceite → tenta o seguinte; outro erro → muda de modelo
     }
   }
   let msg = ult.text; try { const e = JSON.parse(ult.text); msg = e.message || e.error?.message || msg; } catch { /* texto */ }
-  return json({ error: { message: "Mistral: " + String(msg).slice(0, 300) } }, ult.status >= 400 ? ult.status : 503);
+  return { ok: false, status: ult.status >= 400 ? ult.status : 503, fonte: "mistral", text: erroTxt("Mistral: " + String(msg).slice(0, 300)) };
 }

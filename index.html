@@ -258,6 +258,10 @@
       <p class="muted small" style="margin-top:0">Com quem partilhar os orçamentos novos que criares (podes mudar em cada orçamento).</p>
       <div id="shareDefBox"></div>
     </div>
+    <div class="card" id="adminLeituras" hidden>
+      <h2>Leituras</h2>
+      <div id="leiturasBox" class="small muted">A carregar…</div>
+    </div>
     <div class="card" id="adminTest" hidden>
       <h2>Dados de teste</h2>
       <div id="testBox"></div>
@@ -352,7 +356,7 @@
 
 <script>
 'use strict';
-const APP_VERSION='3.6.1';
+const APP_VERSION='3.7';
 /* ---------- ligação ao Supabase (valores públicos; a segurança está nas regras da base de dados) ---------- */
 const SB_URL='https://omolyswdppccrxsdcpgb.supabase.co';
 const SB_KEY='sb_publishable_j8Yh8fq3r5pgtYWMdeh16Q_1QnIGWvP';
@@ -543,7 +547,7 @@ async function pdfToImage(file){
 async function prepImage(file){
   if (isPdf(file)) return pdfToImage(file);
   const img=await loadImg(file);
-  const max=2048, w=img.naturalWidth, hh=img.naturalHeight, sc=Math.min(1, max/Math.max(w,hh));
+  const max=1800, w=img.naturalWidth, hh=img.naturalHeight, sc=Math.min(1, max/Math.max(w,hh));
   const c=document.createElement('canvas'); c.width=Math.round(w*sc); c.height=Math.round(hh*sc);
   c.getContext('2d').drawImage(img,0,0,c.width,c.height);
   return new Promise(r=>c.toBlob(r,'image/jpeg',0.85));
@@ -584,6 +588,7 @@ const sleep=(ms,signal)=>new Promise((ok,ko)=>{
 });
 /* Uma leitura com um nível de raciocínio ('minimal' | 'low' | 'medium' | 'high'). */
 const BUDGET={minimal:0, low:1024, medium:4096, high:8192};
+const LER_MS=75000;   // tempo máximo à espera do servidor (o servidor desiste antes)
 async function readSheet(blob, level, signal){
   const cfg=getCfg();
   const {data:{session}}=await sb.auth.getSession();
@@ -596,14 +601,16 @@ async function readSheet(blob, level, signal){
     const gc={temperature:0,responseMimeType:'application/json',responseSchema:SCHEMA};
     if (tc) gc.thinkingConfig=tc;
     let r;
+    const lim=AbortSignal.timeout(LER_MS), sig=signal ? AbortSignal.any([signal, lim]) : lim;
     try{
       r=await fetch(`${SB_URL}/functions/v1/${SB_FN}`,{
-        method:'POST', signal,
+        method:'POST', signal:sig,
         headers:{'Content-Type':'application/json','Authorization':'Bearer '+session.access_token,'apikey':SB_KEY},
         body:JSON.stringify({model:mdl, fornecedor:cfg.fornecedor||'auto', body:{contents:[{role:'user',parts:[{text:PROMPT},{inline_data:{mime_type:'image/jpeg',data:b64}}]}],generationConfig:gc}})
       });
     }catch(e){
-      if (e.name==='AbortError') throw e;
+      if (signal && signal.aborted) throw e;
+      if (lim.aborted) return {r:{ok:false,status:504,statusText:'Sem resposta'}, j:{error:{message:`Sem resposta do servidor em ${LER_MS/1000} s.`}}};
       return {r:{ok:false,status:0,statusText:'Sem ligação'}, j:{error:{message:'Sem ligação à internet ou ao servidor.'}}};
     }
     return {r, j: await r.json().catch(()=>({}))};
@@ -619,27 +626,25 @@ async function readSheet(blob, level, signal){
   };
   // Erros passageiros do lado do Google/rede: vale a pena tentar outra vez.
   const transient=st=>st===0||st===429||st===500||st===502||st===503||st===504;
-  const fallback=/lite/i.test(model) ? 'gemini-flash-latest' : 'gemini-flash-lite-latest';
-  const plan=[{mdl:model,wait:0},{mdl:model,wait:2},{mdl:model,wait:5},{mdl:fallback,wait:2},{mdl:fallback,wait:10}];
-  const baseMsg=busy._base||'A ler a folha com o Gemini…';
-  const t0=Date.now();
-  let r,j,used=null,mdlUsed=model;
-  for (let k=0;k<plan.length;k++){
-    const {mdl,wait}=plan[k];
-    if (k>0){
-      const reserva = mdl!==model ? ' com o modelo de reserva' : '';
-      busyMsg(`Gemini ocupado — a tentar de novo${reserva} (${k+1}/${plan.length})…`);
-      await sleep(wait*1000, signal);
+  // O servidor já faz a corrida Gemini / Gemini leve / Mistral; aqui só uma nova tentativa se tudo falhar.
+  const plan=[{wait:0},{wait:3}];
+  const baseMsg=busy._base||'A ler a folha…';
+  const t0=Date.now(), mdlUsed=model;
+  const aviso=setTimeout(()=>busyMsg('O Gemini está lento — a tentar também a reserva…'), 13000);
+  let r,j,used=null;
+  try{
+    for (let k=0;k<plan.length;k++){
+      if (k>0){ busyMsg('Serviços ocupados — a tentar outra vez…'); await sleep(plan[k].wait*1000, signal); }
+      ({r,j,used}=await tryModel(model));
+      if (r.ok || !transient(r.status)) break;
     }
-    ({r,j,used}=await tryModel(mdl)); mdlUsed=mdl;
-    if (r.ok || !transient(r.status)) break;
-  }
+  } finally { clearTimeout(aviso); }
   busyMsg(baseMsg);
   if (!r.ok){
     const m=(j.error&&j.error.message)||r.statusText;
     if (r.status===0) throw new Error('Sem ligação à internet. Verifica a rede e toca em 📖 Ler novamente.');
     if (r.status===429) throw new Error('Limite gratuito do Gemini atingido. Tenta outra vez daqui a pouco (📖 Ler novamente).\n'+m);
-    if (r.status>=500) throw new Error(/Mistral/.test(m) ? m+' Espera uns minutos e toca em 📖 Ler novamente.' : 'O Gemini está sobrecarregado neste momento (problema do lado do Google, não da app). Já tentei 5 vezes, incluindo com o modelo de reserva. Espera uns minutos e toca em 📖 Ler novamente.');
+    if (r.status>=500) throw new Error('Os serviços de leitura estão ocupados ou não responderam (problema do lado deles, não da app). Espera uns minutos e toca em 📖 Ler novamente.\n'+m);
     if (r.status===401) throw new Error('A sessão terminou. Entra outra vez na app.');
     if (r.status===404) throw new Error('A função de leitura não foi encontrada no Supabase.');
     if (r.status===400||r.status===403) throw new Error('O Gemini recusou o pedido (chave no servidor ou modelo).\n'+m);
@@ -649,7 +654,7 @@ async function readSheet(blob, level, signal){
   const txt=c&&c.content&&c.content.parts ? c.content.parts.filter(p=>!p.thought).map(p=>p.text||'').join('') : '';
   if (!txt) throw new Error('O Gemini não devolveu dados ('+((c&&c.finishReason)||(j.promptFeedback&&j.promptFeedback.blockReason)||'sem resposta')+').');
   const u=j.usageMetadata||{};
-  return {data:JSON.parse(txt), diag:{segundos:Math.round((Date.now()-t0)/100)/10, modelo:(j.modelVersion||mdlUsed)+(mdlUsed!==model?' (reserva)':''),
+  return {data:JSON.parse(txt), diag:{segundos:Math.round((Date.now()-t0)/100)/10, modelo:(j.modelVersion||mdlUsed),
     raciocinio: used ? Object.values(used)[0]+'' : 'por defeito', tokensRaciocinio:u.thoughtsTokenCount||0}};
 }
 
@@ -742,6 +747,7 @@ async function readSmart(blob, signal){
   const levels = precise ? ['low','high'] : ['minimal','medium'];
   const tries=[];
   for (let i=0;i<levels.length;i++){
+    if (i>0 && tries[0].diag.segundos>20) break;   // já demorou muito: fica a primeira leitura (os avisos mostram o que não bate)
     if (i>0) busy(true,'Os totais não batem — a ler outra vez com mais atenção…', busyCtl);
     const {data,diag}=await readSheet(blob, levels[i], signal);
     const o=normalize(data); const mm=mismatch(o);
@@ -1957,6 +1963,27 @@ async function setModoTeste(on){
   await allDocs(true); route({v:view==='vSettings'?'vSettings':'vList'});
 }
 $('#testExit').onclick=()=>setModoTeste(false);
+/* Diagnóstico: tempos e erros das leituras dos últimos 7 dias (registadas pelo servidor). */
+async function renderLeituras(){
+  const box=$('#leiturasBox');
+  const desde=new Date(Date.now()-7*864e5).toISOString();
+  let data=null, error=null;
+  try{ ({data,error}=await sb.from('leituras').select('*').gte('em',desde).order('em',{ascending:false}).limit(500)); }catch(e){ error=e; }
+  if (error || !data){ box.textContent='Ainda sem registo de leituras (falta atualizar a base de dados ou a função no Supabase).'; return; }
+  if (!data.length){ box.textContent='Nenhuma leitura nos últimos 7 dias.'; return; }
+  const ok=data.filter(x=>x.estado===200), seg=v=>`${(v/1000).toLocaleString('pt-PT',{maximumFractionDigits:1})} s`;
+  const med=a=>{ if(!a.length) return 0; const b=[...a].sort((x,y)=>x-y); return b[Math.floor(b.length/2)]; };
+  const nomeF=f=>!f?'—':/mistral/i.test(f)?'Mistral':/lite/i.test(f)?'Gemini leve':'Gemini';
+  const porF=[...groupBy(ok,x=>nomeF(x.fonte))].map(([k,g])=>`${k}: ${g.length}`).join(' · ');
+  box.replaceChildren(
+    h('p',{style:'margin-top:0;color:var(--text)'}, `Últimos 7 dias: ${data.length} leituras, ${data.length-ok.length} falhada(s). Tempo típico: ${seg(med(ok.map(x=>x.ms)))}.`),
+    h('p',{}, `Quem respondeu: ${porF||'—'}`),
+    table(['Quando','Resultado','Tempo','Pessoa'], data.slice(0,15).map(x=>[
+      new Date(x.em).toLocaleString('pt-PT',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}),
+      x.estado===200 ? '✅ '+nomeF(x.fonte) : `❌ ${x.estado} ${x.erro||''}`.slice(0,90),
+      seg(x.ms), nomeDe(x.utilizador)])));
+}
+
 async function renderTestAdmin(){
   const box=$('#testBox'); box.replaceChildren();
   const n=[...(docsCache?.values()||[])].filter(d=>d.teste).length;
@@ -2119,9 +2146,9 @@ function fillSettings(){
   $('#cfgModel').value=c.model||''; $('#cfgForn').value=c.fornecedor||'auto'; $('#cfgIva').value=c.iva!=null?plain(c.iva):'';
   $('#cfgModo').value=c.modo||'rapido'; $('#cfgCrop').checked=c.crop!==false; $('#cfgEmail').value=c.email||'';
   renderLockSettings();
-  $('#adminUsers').hidden=$('#adminClean').hidden=$('#adminTest').hidden=!isAdmin();
+  $('#adminUsers').hidden=$('#adminClean').hidden=$('#adminTest').hidden=$('#adminLeituras').hidden=!isAdmin();
   renderShareDefault();
-  if (isAdmin()){ renderUsers(); renderSpace(); renderTestAdmin(); $('#cleanBox').replaceChildren(); }
+  if (isAdmin()){ renderUsers(); renderSpace(); renderTestAdmin(); renderLeituras(); $('#cleanBox').replaceChildren(); }
 }
 $('#cfgEmail').onchange=()=>{ setCfg({...getCfg(), email:$('#cfgEmail').value.trim()}); toast('Email guardado.'); };
 $('#cfgSave').onclick=()=>{
