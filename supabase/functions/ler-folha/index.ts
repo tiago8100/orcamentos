@@ -1,6 +1,6 @@
 // Orçamentos Auto — função do servidor (no Supabase chama-se "quick-processor")
 // 1) Leitura das folhas: envia o pedido da app ao Gemini (segredo GEMINI_API_KEY).
-//    Se o Gemini demorar ou estiver ocupado, lança também a Mistral (segredo MISTRAL_API_KEY, opcional)
+//    O Groq (segredo GROQ_API_KEY, opcional) corre logo ao lado do Gemini. Se nenhum responder a tempo, lança também a Mistral (MISTRAL_API_KEY, opcional)
 //    e o modelo leve do Gemini, e devolve a primeira resposta boa. Cada leitura fica registada na tabela leituras.
 // 2) Gestão de utilizadores (só administradores): criar, repor password, desativar, reativar e eliminar.
 // As chaves nunca chegam aos telemóveis.
@@ -108,10 +108,12 @@ Deno.serve(async (req) => {
   const t0 = Date.now();
   const fornecedor = String(payload.fornecedor || "auto");
   const temMistral = !!Deno.env.get("MISTRAL_API_KEY");
+  const temGroq = !!Deno.env.get("GROQ_API_KEY");
   const key = Deno.env.get("GEMINI_API_KEY");
   const body = payload.body as GemBody;
   if (fornecedor === "mistral" && !temMistral) return json({ error: { message: "Falta configurar o segredo MISTRAL_API_KEY no Supabase." } }, 500);
-  if (!key && !temMistral) return json({ error: { message: "Falta configurar o segredo GEMINI_API_KEY no Supabase." } }, 500);
+  if (fornecedor === "groq" && !temGroq) return json({ error: { message: "Falta configurar o segredo GROQ_API_KEY no Supabase." } }, 500);
+  if (!key && !temMistral && !temGroq) return json({ error: { message: "Falta configurar o segredo GEMINI_API_KEY no Supabase." } }, 500);
   const modelo = String(payload.model || "gemini-flash-latest").replace(/^models\//, "").replace(/[^a-zA-Z0-9.\-]/g, "");
   const leve = /lite/i.test(modelo) ? "gemini-flash-latest" : "gemini-flash-lite-latest";
   const ctl = new AbortController();
@@ -129,10 +131,11 @@ Deno.serve(async (req) => {
     }
   };
   const mistral = async (): Promise<Res> => { const t = Date.now(); const r = await lerMistral(body, ctl.signal); return { ...r, ms: Date.now() - t }; };
+  const groq = async (): Promise<Res> => { const t = Date.now(); const r = await lerOpenAI(PROVS.groq(), body, ctl.signal); return { ...r, ms: Date.now() - t }; };
 
   const res = await new Promise<{ ok?: Res; erros: Res[] }>((fim) => {
     const erros: Res[] = [];
-    let ativos = 0, acabou = false, mistralFoi = false, leveFoi = false;
+    let ativos = 0, acabou = false, mistralFoi = false, leveFoi = false, groqFoi = false;
     let hedge: number | undefined;
     const termina = (ok?: Res) => { if (acabou) return; acabou = true; clearTimeout(hedge); fim({ ok, erros }); };
     const verifica = () => { if (ativos === 0 && hedge === undefined) termina(); };
@@ -144,19 +147,24 @@ Deno.serve(async (req) => {
         if (r.ok) return termina(r);
         erros.push(r);
         // erro que não é de sobrecarga no modelo principal (ex.: configuração do raciocínio): a app trata
-        if (r.fonte === modelo && !passageiro(r.status)) return termina();
+        if (r.fonte === modelo && !passageiro(r.status) && ativos === 0) return termina();
         reserva();
         verifica();
       });
     };
     const reserva = () => {
       clearTimeout(hedge); hedge = undefined;
-      if (fornecedor === "gemini" || fornecedor === "mistral") return;
+      if (fornecedor === "gemini" || fornecedor === "mistral" || fornecedor === "groq") return;
+      if (temGroq && !groqFoi) { groqFoi = true; lanca(groq()); }
       if (temMistral && !mistralFoi) { mistralFoi = true; lanca(mistral()); }
       if (key && !leveFoi) { leveFoi = true; lanca(gemini(leve)); }
     };
-    if (fornecedor === "mistral" || !key) { mistralFoi = true; lanca(mistral()); return; }
+    if (fornecedor === "groq") { groqFoi = true; lanca(groq()); return; }
+    if (fornecedor === "mistral") { mistralFoi = true; lanca(mistral()); return; }
+    if (!key) { reserva(); return; }
     lanca(gemini(modelo));
+    // o Groq é muito rápido: corre logo ao lado do Gemini e fica a primeira resposta boa
+    if (fornecedor === "auto" && temGroq) { groqFoi = true; lanca(groq()); }
     if (fornecedor !== "gemini") hedge = setTimeout(() => { hedge = undefined; reserva(); }, HEDGE_MS);
   });
   ctl.abort();   // cancela os pedidos que ainda estiverem a correr
@@ -172,7 +180,7 @@ Deno.serve(async (req) => {
   if (res.ok) return json(res.ok.text, 200);
   if (!fim) return json({ error: { message: "Sem resposta dos serviços de leitura." } }, 503);
   if (!passageiro(fim.status)) return json(fim.text, fim.status);
-  const varios = res.erros.length > 1 ? "O Gemini" + (temMistral ? " e a Mistral estão ocupados" : " está ocupado") + " neste momento. " : "";
+  const varios = res.erros.length > 1 ? "Todos os serviços de leitura estão ocupados neste momento. " : "";
   return json({ error: { message: varios + res.erros.map((e) => `${e.fonte}: ${resumoErro(e.text)}`).join(" · ") } }, fim.status);
 });
 
@@ -180,7 +188,8 @@ Deno.serve(async (req) => {
 type Res = { ok: boolean; status: number; text: string; fonte: string; ms?: number };
 const HEDGE_MS = Number(Deno.env.get("LEITURA_HEDGE_MS")) || 12000;     // espera pelo Gemini antes de lançar a reserva
 const GEMINI_MS = Number(Deno.env.get("LEITURA_GEMINI_MS")) || 50000;    // tempo máximo de cada pedido ao Gemini
-const MISTRAL_MS = Number(Deno.env.get("LEITURA_MISTRAL_MS")) || 50000;   // tempo máximo de cada pedido à Mistral
+const MISTRAL_MS = Number(Deno.env.get("LEITURA_MISTRAL_MS")) || 50000;
+const GROQ_MS = Number(Deno.env.get("LEITURA_GROQ_MS")) || 30000;   // tempo máximo de cada pedido à Mistral
 const passageiro = (st: number) => [0, 408, 429, 500, 502, 503, 504].includes(st);
 const erroTxt = (m: string) => JSON.stringify({ error: { message: m } });
 function resumoErro(t: string): string {
@@ -216,8 +225,19 @@ function paraJsonSchema(s: any): any {
   return out;
 }
 
-async function lerMistral(body: GemBody, sinal: AbortSignal): Promise<Res> {
-  const key = Deno.env.get("MISTRAL_API_KEY")!;
+type Prov = { nome: string; fonte: string; url: string; chave: string; modelos: string[]; ms: number };
+const PROVS: Record<string, () => Prov> = {
+  mistral: () => ({ nome: "Mistral", fonte: "mistral", url: "https://api.mistral.ai/v1/chat/completions", chave: "MISTRAL_API_KEY",
+    modelos: lista(Deno.env.get("MISTRAL_MODEL") || "mistral-medium-latest,mistral-small-latest"), ms: MISTRAL_MS }),
+  groq: () => ({ nome: "Groq", fonte: "groq", url: "https://api.groq.com/openai/v1/chat/completions", chave: "GROQ_API_KEY",
+    modelos: lista(Deno.env.get("GROQ_MODEL") || "qwen/qwen3.6-27b,meta-models/muse-spark-open,meta-llama/llama-4-scout-17b-16e-instruct"), ms: GROQ_MS }),
+};
+const lista = (v: string) => v.split(",").map((x) => x.trim()).filter(Boolean);
+const lerMistral = (body: GemBody, sinal: AbortSignal) => lerOpenAI(PROVS.mistral(), body, sinal);
+
+async function lerOpenAI(pv: Prov, body: GemBody, sinal: AbortSignal): Promise<Res> {
+  const key = Deno.env.get(pv.chave)!;
+  const MISTRAL_MS = pv.ms;
   const parts = body?.contents?.[0]?.parts ?? [];
   const texto = parts.filter((p) => p.text).map((p) => p.text).join("\n");
   const imagens = parts.filter((p) => p.inline_data || p.inlineData).map((p) => {
@@ -226,13 +246,13 @@ async function lerMistral(body: GemBody, sinal: AbortSignal): Promise<Res> {
   });
   const schema = paraJsonSchema(body?.generationConfig?.responseSchema);
   const prompt = texto + (schema ? "\n\nResponde só com um objeto JSON que siga este esquema:\n" + JSON.stringify(schema) : "");
-  const modelos = (Deno.env.get("MISTRAL_MODEL") || "mistral-medium-latest,mistral-small-latest").split(",").map((x) => x.trim()).filter(Boolean);
+  const modelos = pv.modelos;
   let ult = { status: 503, text: "" };
   for (const modelo of modelos) {
     for (const rf of schema ? [{ type: "json_schema", json_schema: { name: "orcamento", schema, strict: false } }, { type: "json_object" }] : [{ type: "json_object" }]) {
       let r: Response;
       try {
-        r = await fetchLimite("https://api.mistral.ai/v1/chat/completions", {
+        r = await fetchLimite(pv.url, {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
           body: JSON.stringify({ model: modelo, temperature: 0, response_format: rf,
@@ -241,22 +261,26 @@ async function lerMistral(body: GemBody, sinal: AbortSignal): Promise<Res> {
       } catch (e) {
         const tempo = (e as Error).name === "TimeoutError";
         // sem resposta: não vale a pena tentar outro modelo da Mistral (a app está à espera)
-        return { ok: false, status: tempo ? 504 : 503, fonte: "mistral", text: erroTxt(tempo ? `A Mistral não respondeu em ${MISTRAL_MS / 1000} s.` : "Sem ligação à Mistral: " + e) };
+        return { ok: false, status: tempo ? 504 : 503, fonte: pv.fonte, text: erroTxt(tempo ? `${pv.nome} não respondeu em ${MISTRAL_MS / 1000} s.` : `Sem ligação a ${pv.nome}: ` + e) };
       }
       const t = await r.text();
       if (r.ok) {
         const j = JSON.parse(t);
         let out = String(j.choices?.[0]?.message?.content ?? "");
-        out = out.replace(/^\s*```(?:json)?\s*/i, "").replace(/\s*```\s*$/, "");
+        out = out.replace(/<think>[\s\S]*?<\/think>/gi, "").replace(/^\s*```(?:json)?\s*/i, "").replace(/\s*```\s*$/, "");
+        const a = out.indexOf("{"), b = out.lastIndexOf("}");
+        if (a > 0 && b > a) out = out.slice(a, b + 1);
         // devolve no mesmo formato do Gemini, para a app não ter de mudar
-        return { ok: true, status: 200, fonte: "mistral", text: JSON.stringify({ candidates: [{ content: { parts: [{ text: out }] }, finishReason: j.choices?.[0]?.finish_reason }],
-          modelVersion: `${j.model || modelo} (Mistral, reserva)`, usageMetadata: {} }) };
+        return { ok: true, status: 200, fonte: pv.fonte, text: JSON.stringify({ candidates: [{ content: { parts: [{ text: out }] }, finishReason: j.choices?.[0]?.finish_reason }],
+          modelVersion: `${j.model || modelo} (${pv.nome})`, usageMetadata: {} }) };
       }
       ult = { status: r.status, text: t };
-      if (r.status === 401) return { ok: false, status: 500, fonte: "mistral", text: erroTxt("A chave da Mistral (MISTRAL_API_KEY) não é válida.") };
+      if (r.status === 401) return { ok: false, status: 500, fonte: pv.fonte, text: erroTxt(`A chave de ${pv.nome} (${pv.chave}) não é válida.`) };
+      if (r.status === 404) break;                        // modelo não existe → tenta o modelo seguinte
       if (r.status !== 400 && r.status !== 422) break;   // formato não aceite → tenta o seguinte; outro erro → muda de modelo
     }
   }
   let msg = ult.text; try { const e = JSON.parse(ult.text); msg = e.message || e.error?.message || msg; } catch { /* texto */ }
-  return { ok: false, status: ult.status >= 400 ? ult.status : 503, fonte: "mistral", text: erroTxt("Mistral: " + String(msg).slice(0, 300)) };
+  // 404 ou 400 de todos os modelos = configuração; para a corrida conta como passageiro (os outros continuam)
+  return { ok: false, status: ult.status >= 400 && ult.status !== 404 ? ult.status : 503, fonte: pv.fonte, text: erroTxt(`${pv.nome}: ` + String(msg).slice(0, 300)) };
 }

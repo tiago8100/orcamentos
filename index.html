@@ -238,7 +238,7 @@
       <details class="adv"><summary>Avançado</summary>
         <label class="fld"><span>Modelo do Gemini</span><input id="cfgModel" list="models" placeholder="gemini-flash-latest"></label>
         <datalist id="models"><option value="gemini-flash-latest"><option value="gemini-flash-lite-latest"></datalist>
-        <label class="fld"><span>Serviço de leitura</span><select id="cfgForn"><option value="auto">Automático (Gemini; Mistral se estiver ocupado)</option><option value="gemini">Só Gemini</option><option value="mistral">Só Mistral</option></select></label>
+        <label class="fld"><span>Serviço de leitura</span><select id="cfgForn"><option value="auto">Automático (o mais rápido entre Gemini, Groq e Mistral)</option><option value="gemini">Só Gemini</option><option value="groq">Só Groq</option><option value="mistral">Só Mistral</option></select></label>
       </details>
       <button class="primary" id="cfgSave" style="width:100%;margin-top:6px">Guardar definições</button>
       <p class="muted small">A leitura das fotos passa pelo servidor da app; a chave do Gemini não fica no telemóvel. No plano gratuito, o Google pode usar as imagens enviadas para melhorar os seus produtos.</p>
@@ -356,7 +356,7 @@
 
 <script>
 'use strict';
-const APP_VERSION='3.7.1';
+const APP_VERSION='3.8';
 /* ---------- ligação ao Supabase (valores públicos; a segurança está nas regras da base de dados) ---------- */
 const SB_URL='https://omolyswdppccrxsdcpgb.supabase.co';
 const SB_KEY='sb_publishable_j8Yh8fq3r5pgtYWMdeh16Q_1QnIGWvP';
@@ -2009,7 +2009,7 @@ async function renderLeituras(){
   if (!data.length){ box.textContent='Nenhuma leitura nos últimos 7 dias.'; return; }
   const ok=data.filter(x=>x.estado===200), seg=v=>`${(v/1000).toLocaleString('pt-PT',{maximumFractionDigits:1})} s`;
   const med=a=>{ if(!a.length) return 0; const b=[...a].sort((x,y)=>x-y); return b[Math.floor(b.length/2)]; };
-  const nomeF=f=>!f?'—':/mistral/i.test(f)?'Mistral':/lite/i.test(f)?'Gemini leve':'Gemini';
+  const nomeF=f=>!f?'—':/mistral/i.test(f)?'Mistral':/groq/i.test(f)?'Groq':/lite/i.test(f)?'Gemini leve':'Gemini';
   const porF=[...groupBy(ok,x=>nomeF(x.fonte))].map(([k,g])=>`${k}: ${g.length}`).join(' · ');
   box.replaceChildren(
     h('p',{style:'margin-top:0;color:var(--text)'}, `Últimos 7 dias: ${data.length} leituras, ${data.length-ok.length} falhada(s). Tempo típico: ${seg(med(ok.map(x=>x.ms)))}.`),
