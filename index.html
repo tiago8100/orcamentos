@@ -356,14 +356,19 @@
 
 <script>
 'use strict';
-const APP_VERSION='3.8.1';
+const APP_VERSION='3.9';
 /* ---------- ligação ao Supabase (valores públicos; a segurança está nas regras da base de dados) ---------- */
 const SB_URL='https://omolyswdppccrxsdcpgb.supabase.co';
 const SB_KEY='sb_publishable_j8Yh8fq3r5pgtYWMdeh16Q_1QnIGWvP';
 const SB_FN='quick-processor';   // nome da Edge Function que fala com o Gemini
 const sb=window.supabase.createClient(SB_URL, SB_KEY);
 let me=null, perfisMap={};
-const isAdmin=()=>!!me && me.papel==='admin';
+// isAdmin: gere orçamentos (aprova, paga, reabre, vê tudo) — administrador ou gestor
+const isAdmin=()=>!!me && (me.papel==='admin' || me.papel==='gestor');
+// isSuper: só o administrador gere utilizadores e perfis
+const isSuper=()=>!!me && me.papel==='admin';
+const PAPEIS=[['admin','Administrador'],['gestor','Gestor'],['utilizador','Utilizador']];
+const papelTxt=p=>(PAPEIS.find(x=>x[0]===p)||[,'Utilizador'])[1];
 const nomeDe=id=>(id && perfisMap[id] && (perfisMap[id].nome||perfisMap[id].email)) || (id && exMap[id] && `${exMap[id].nome||exMap[id].email} (eliminado)`) || '—';
 /* ---------- utilidades ---------- */
 const $ = s => document.querySelector(s);
@@ -1175,7 +1180,7 @@ function renderEdit(){
   if (cur.viaturaDaMemoria) v.append(h('div',{class:'alert info'}, '🚗 Marca e modelo preenchidos a partir de leituras anteriores desta matrícula.'));
   if (cur.matricula && !plateOk(cur.matricula)) v.append(h('div',{class:'alert warn'}, `⚠️ A matrícula "${cur.matricula}" não tem um formato português válido (ex.: 85-40-UQ). Confirma-a.`));
   if (!isLocked(cur) && !canEdit(cur)) v.append(h('div',{class:'alert info'}, `👁️ Partilhado contigo por ${nomeDe(cur.criadoPor)} — só de leitura.`));
-  if (isLocked(cur)) v.append(h('div',{class:'alert info'}, status(cur)==='pago' ? '🔒 Orçamento pago e finalizado — só de leitura.' : (isAdmin() ? '🔒 Valores bloqueados. Para alterar, usa ↩︎ Reabrir.' : '🔒 Valores bloqueados. Só um administrador pode reabrir.')));
+  if (isLocked(cur)) v.append(h('div',{class:'alert info'}, status(cur)==='pago' ? '🔒 Orçamento pago e finalizado — só de leitura.' : (isAdmin() ? '🔒 Valores bloqueados. Para alterar, usa ↩︎ Reabrir.' : '🔒 Valores bloqueados. Só um administrador ou gestor pode reabrir.')));
 
   const recalcMO=()=>{ const a=parseNum(cur.mo_horas), b=parseNum(cur.mo_preco_hora); if (a!=null&&b!=null){ cur.mo_total=r2(a*b); $('#moTotal').value=plain(cur.mo_total); } };
   const ivaChk=h('input',{type:'checkbox',checked:cur.iva_incluido,onchange:e=>{ cur.iva_incluido=e.target.checked; changed(); }});
@@ -2048,7 +2053,7 @@ function renderUsers(){
   const box=$('#usersBox'); box.replaceChildren();
   $('#usersCount').textContent=`(${Object.keys(perfisMap).length})`;
   for (const p of Object.values(perfisMap).sort((a,b)=>(a.nome||'').localeCompare(b.nome||''))){
-    const sel=h('select',{style:'max-width:140px'}, h('option',{value:'admin'},'Administrador'), h('option',{value:'utilizador'},'Utilizador'));
+    const sel=h('select',{style:'max-width:140px'}, ...PAPEIS.map(([v,t])=>h('option',{value:v},t)));
     sel.value=p.papel;
     sel.onchange=async()=>{
       if (p.id===me.id && sel.value!=='admin' && !await ask('Vais deixar de ser administrador. Continuar?')){ sel.value=p.papel; return; }
@@ -2072,7 +2077,7 @@ function renderUsers(){
   // novo utilizador
   const f={nome:h('input',{placeholder:'Nome'}), email:h('input',{type:'email',placeholder:'email@exemplo.pt',autocomplete:'off'}),
     pw:h('input',{type:'text',placeholder:'Password inicial (mín. 6)',autocomplete:'off'}),
-    papel:h('select',{}, h('option',{value:'utilizador'},'Utilizador'), h('option',{value:'admin'},'Administrador'))};
+    papel:h('select',{}, ...[...PAPEIS].reverse().map(([v,t])=>h('option',{value:v},t)))};
   box.append(h('details',{class:'adv',style:'margin-top:10px'}, h('summary',{},'➕ Adicionar utilizador'),
     h('label',{class:'fld'},h('span',{},'Nome'),f.nome), h('label',{class:'fld'},h('span',{},'Email'),f.email),
     h('label',{class:'fld'},h('span',{},'Password inicial'),f.pw), h('label',{class:'fld'},h('span',{},'Perfil'),f.papel),
@@ -2080,7 +2085,7 @@ function renderUsers(){
       busy(true,'A criar utilizador…');
       try{
         const r=await callFn({action:'criar', nome:f.nome.value.trim(), email:f.email.value.trim(), password:f.pw.value});
-        if (f.papel.value==='admin' && r.id) await sb.from('perfis').update({papel:'admin'}).eq('id',r.id);
+        if (f.papel.value!=='utilizador' && r.id) await sb.from('perfis').update({papel:f.papel.value}).eq('id',r.id);
         await loadPerfis(); busy(false); renderUsers();
         toast('Utilizador criado.');
         sendAccess(f.nome.value.trim(), f.email.value.trim(), f.pw.value);
@@ -2180,13 +2185,15 @@ function barChart(items, {stacked=false, horizontal=false, colors=['var(--accent
 /* ---------- definições ---------- */
 function fillSettings(){
   const c=getCfg();
-  $('#meInfo').replaceChildren(h('b',{},me?.nome||''), ' · ', me?.email||'', h('br'), h('span',{class:'muted small'}, isAdmin()?'Administrador':'Utilizador'));
+  $('#meInfo').replaceChildren(h('b',{},me?.nome||''), ' · ', me?.email||'', h('br'), h('span',{class:'muted small'}, papelTxt(me?.papel)));
   $('#cfgModel').value=c.model||''; $('#cfgForn').value=c.fornecedor||'auto'; $('#cfgIva').value=c.iva!=null?plain(c.iva):'';
   $('#cfgModo').value=c.modo||'rapido'; $('#cfgCrop').checked=c.crop!==false; $('#cfgEmail').value=c.email||'';
   renderLockSettings();
-  $('#adminUsers').hidden=$('#adminClean').hidden=$('#adminTest').hidden=$('#adminLeituras').hidden=!isAdmin();
+  $('#adminClean').hidden=$('#adminTest').hidden=$('#adminLeituras').hidden=!isAdmin();
+  $('#adminUsers').hidden=!isSuper();
   renderShareDefault();
-  if (isAdmin()){ renderUsers(); renderSpace(); renderTestAdmin(); renderLeituras(); $('#cleanBox').replaceChildren(); }
+  if (isSuper()) renderUsers();
+  if (isAdmin()){ renderSpace(); renderTestAdmin(); renderLeituras(); $('#cleanBox').replaceChildren(); }
 }
 $('#cfgEmail').onchange=()=>{ setCfg({...getCfg(), email:$('#cfgEmail').value.trim()}); toast('Email guardado.'); };
 $('#cfgSave').onclick=()=>{

@@ -9,13 +9,21 @@ create table if not exists public.perfis (
   id         uuid primary key references auth.users(id) on delete cascade,
   email      text,
   nome       text,
-  papel      text not null default 'utilizador' check (papel in ('admin','utilizador')),
+  papel      text not null default 'utilizador' check (papel in ('admin','gestor','utilizador')),
   criado_em  timestamptz not null default now()
 );
 alter table public.perfis add column if not exists ativo boolean not null default true;
+-- perfis: admin (tudo), gestor (tudo menos gerir utilizadores), utilizador
+alter table public.perfis drop constraint if exists perfis_papel_check;
+alter table public.perfis add constraint perfis_papel_check check (papel in ('admin','gestor','utilizador'));
 
--- É administrador?
+-- Gere orçamentos (aprova, paga, reabre, vê tudo)? → administrador ou gestor
 create or replace function public.e_admin() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from perfis where id = auth.uid() and papel in ('admin','gestor'));
+$$;
+-- Gere utilizadores e perfis? → só administrador
+create or replace function public.e_admin_total() returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (select 1 from perfis where id = auth.uid() and papel = 'admin');
 $$;
@@ -38,7 +46,7 @@ create trigger ao_criar_utilizador after insert on auth.users
 create or replace function public.perfis_regras() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
-  if new.papel is distinct from old.papel and not e_admin() then
+  if new.papel is distinct from old.papel and not e_admin_total() then
     raise exception 'Só um administrador pode mudar perfis.';
   end if;
   if new.id <> old.id or new.email is distinct from old.email then
@@ -55,7 +63,7 @@ drop policy if exists "ver perfis" on public.perfis;
 create policy "ver perfis" on public.perfis for select to authenticated using (true);
 drop policy if exists "alterar perfis" on public.perfis;
 create policy "alterar perfis" on public.perfis for update to authenticated
-  using (id = auth.uid() or e_admin()) with check (id = auth.uid() or e_admin());
+  using (id = auth.uid() or e_admin_total()) with check (id = auth.uid() or e_admin_total());
 
 -- ---------- 2. Orçamentos --------------------------------------------
 create table if not exists public.orcamentos (

@@ -1,5 +1,5 @@
 // Muda este número sempre que publicares uma versão nova.
-const CACHE = 'orcamentos-v26';
+const CACHE = 'orcamentos-v27';
 const LIBS = 'orcamentos-libs-v1';   // bibliotecas externas com versão fixa (leitor de PDF): guardadas de vez
 const ASSETS = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS.map(u => new Request(u, {cache: 'reload'}))))); });
