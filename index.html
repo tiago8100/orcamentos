@@ -405,7 +405,7 @@
 
 <script>
 'use strict';
-const APP_VERSION='4.0';
+const APP_VERSION='4.0.1';
 /* ---------- ligação ao Supabase (valores públicos; a segurança está nas regras da base de dados) ---------- */
 const SB_URL='https://omolyswdppccrxsdcpgb.supabase.co';
 const SB_KEY='sb_publishable_j8Yh8fq3r5pgtYWMdeh16Q_1QnIGWvP';
@@ -1680,10 +1680,13 @@ async function renderStats(){
     card('Peças e mão de obra (s/ IVA)', barChart(gItems.map(it=>({...it, values:it.parts})),{stacked:true, names:['Peças','Mão de obra'], onClick:drill})));
   atualizaMecNomes(sel); const mecTop=[...groupBy(sel,mecDe)].map(([k,g])=>({label:k, values:[agg(g).total]})).sort((a,b)=>b.values[0]-a.values[0]).slice(0,10);
   const carTop=[...groupBy(sel.filter(d=>plateOk(normPlate(d.matricula))),d=>normPlate(d.matricula))].map(([k,g])=>({label:k, key:k, values:[agg(g).total]})).sort((a,b)=>b.values[0]-a.values[0]).slice(0,10);
-  const ofTop=[...groupBy(sel,d=>(d.oficina||'—').trim())].map(([k,g])=>({label:k, values:[agg(g).total]})).sort((a,b)=>b.values[0]-a.values[0]).slice(0,10);
-  v.append(card('Por mecânico', barChart(mecTop,{horizontal:true, colors:['#1D7A46']})),
-    card('Por viatura'+(carTop.length>=10?' (top 10)':''), barChart(carTop,{horizontal:true, colors:['#7A4FB3'], onClick:it=>go({v:'vCar',plate:it.key})})),
-    card('Por oficina'+(ofTop.length>=10?' (top 10)':''), barChart(ofTop,{horizontal:true, colors:['#B36B2F']})));
+  // ordem: totais → viaturas → mecânicos → peças
+  v.append(card('Por viatura'+(carTop.length>=10?' (top 10)':''), barChart(carTop,{horizontal:true, colors:['#7A4FB3'], onClick:it=>go({v:'vCar',plate:it.key})})));
+  const cars=[...groupBy(sel.filter(d=>plateOk(normPlate(d.matricula))),d=>normPlate(d.matricula))].map(([k,g])=>[k,g,agg(g)]).sort((a,b)=>b[2].total-a[2].total);
+  if (cars.length) v.append(card('Viaturas — detalhe', ...cars.map(([k,g,x])=>h('div',{class:'grow',onclick:()=>go({v:'vCar',plate:k})},
+    h('div',{class:'main'}, h('div',{class:'t'},k+' ›'), h('div',{class:'s'},[[g[0].marca,g[0].modelo].filter(Boolean).join(' '),`${x.n} orç.`].filter(Boolean).join(' · '))),
+    h('div',{class:'v'},money(x.total))))));
+  v.append(card('Por mecânico', barChart(mecTop,{horizontal:true, colors:['#1D7A46']})));
   const mec=[...groupBy(sel,mecDe)].map(([k,g])=>[k,agg(g)]).sort((a,b)=>b[1].total-a[1].total);
   v.append(card('Mecânicos — detalhe', table(['Mecânico','Orç.','Horas','M. obra','Total'], mec.map(([k,x])=>[k,x.n,plain(x.horas),money(x.mo),money(x.total)]))));
 
@@ -1696,10 +1699,6 @@ async function renderStats(){
   const top=[...pm.values()].sort((a,b)=>b.valor-a.valor).slice(0,15);
   if (top.length) v.append(card('Peças (top 15 por valor)', table(['Peça','Vezes','Qtd','Valor'], top.map(e=>[e.nome,e.vezes,plain(r2(e.qtd)),money(r2(e.valor))]))));
 
-  const cars=[...groupBy(sel.filter(d=>plateOk(normPlate(d.matricula))),d=>normPlate(d.matricula))].map(([k,g])=>[k,g,agg(g)]).sort((a,b)=>b[2].total-a[2].total);
-  if (cars.length) v.append(card('Viaturas — detalhe', ...cars.map(([k,g,x])=>h('div',{class:'grow',onclick:()=>go({v:'vCar',plate:k})},
-    h('div',{class:'main'}, h('div',{class:'t'},k+' ›'), h('div',{class:'s'},[[g[0].marca,g[0].modelo].filter(Boolean).join(' '),`${x.n} orç.`].filter(Boolean).join(' · '))),
-    h('div',{class:'v'},money(x.total))))));
 
 
 }
