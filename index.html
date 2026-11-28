@@ -176,6 +176,55 @@
   #toast.show{opacity:1}
   #saved{font-size:12px;opacity:.8}
   a{color:var(--accent)}
+  /* ---------- PC / ecrãs largos (≥1000 px): o telemóvel fica igual ---------- */
+  .dpane,.ltable{display:none}
+  @media (min-width:1000px){
+    :root{--side:210px}
+    /* menu lateral */
+    body.has-nav #nav{top:54px;bottom:0;right:auto;width:var(--side);height:auto;flex-direction:column;justify-content:flex-start;gap:2px;padding:12px 10px;border-top:0;border-right:1px solid var(--line)}
+    body.has-nav #nav button{flex:none;flex-direction:row;justify-content:flex-start;gap:10px;font-size:18px;padding:10px 12px;border-radius:10px}
+    body.has-nav #nav button span{font-size:15px}
+    body.has-nav #nav button.on{background:var(--info-bg)}
+    body.has-nav #nav button:hover{background:var(--bg)}
+    #fab{left:0;right:auto;bottom:0;width:var(--side);flex-direction:column;align-items:stretch;padding:12px 10px 16px;background:transparent;z-index:6}
+    #fab::before{content:'Novo orçamento';font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.03em;padding:0 4px}
+    #fab>*{max-width:none;flex:none;justify-content:flex-start;padding:9px 12px}
+    body.has-nav main{padding-left:calc(var(--side) + 24px);padding-right:24px;padding-bottom:40px;max-width:none}
+    body.has-nav.has-fab main{padding-bottom:40px}
+    body.has-nav main>section{max-width:1250px;margin:0 auto}
+    #toast{bottom:40px}
+    /* lista em tabela */
+    body.wide #listBox .ltable{display:table}
+    .ltable{width:100%;border-collapse:separate;border-spacing:0;background:var(--card);border:1px solid var(--line);border-radius:14px;font-size:14px}
+    .ltable th:first-child{border-top-left-radius:14px} .ltable th:last-child{border-top-right-radius:14px}
+    .ltable tfoot td:first-child{border-bottom-left-radius:14px} .ltable tfoot td:last-child{border-bottom-right-radius:14px}
+    .ltable th{position:sticky;top:54px;background:var(--card);text-align:left;font-size:12px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.02em;padding:10px;border-bottom:2px solid var(--line);cursor:pointer;user-select:none;white-space:nowrap;z-index:1}
+    .ltable th:hover{color:var(--ink)}
+    .ltable td{padding:9px 10px;border-bottom:1px solid var(--line);white-space:nowrap;max-width:240px;overflow:hidden;text-overflow:ellipsis}
+    .ltable tbody tr{cursor:pointer}
+    .ltable tbody tr:hover{background:var(--bg)}
+    .ltable tbody tr.sel{background:var(--info-bg)}
+    .ltable .num{text-align:right;font-variant-numeric:tabular-nums}
+    .ltable tfoot td{font-weight:700;border-bottom:0;background:var(--bg)}
+    .ltable .mat{font-weight:600}
+    #chips{flex-wrap:wrap} .chip-btn{flex:0 0 auto;padding:6px 14px}
+    /* orçamento: foto à esquerda, dados à direita */
+    body.v-vEdit main{max-width:none;padding-left:24px;padding-right:24px}
+    .split{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(420px,1fr);gap:20px;align-items:start}
+    .split .dpane{display:flex;flex-direction:column;position:sticky;top:66px;height:calc(100vh - 66px - 90px);background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+    .dpane .dbar{display:flex;gap:6px;align-items:center;padding:8px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+    .dpane .dbar button{padding:5px 10px;font-size:13px}
+    .dpane .dbar button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+    .dpane .dstage{flex:1;overflow:auto;background:var(--bg);display:flex;align-items:flex-start;justify-content:center}
+    .dpane .dstage img{display:block;width:100%;height:auto;cursor:zoom-in}
+    .dpane .dstage.fit img{width:auto;max-width:100%;max-height:100%;margin:auto}
+    .dpane .dempty{margin:auto;padding:30px;text-align:center}
+    /* resumos, viatura e definições em grelha */
+    #vStats,#vCar,#vSettings{columns:2;column-gap:14px}
+    #vStats>*,#vCar>*,#vSettings>*{break-inside:avoid}
+    #vStats>:not(.card),#vCar>:not(.card){column-span:all}
+  }
+  @media (min-width:1500px){ #vStats,#vCar{columns:3} }
 </style>
 </head>
 <body>
@@ -356,7 +405,7 @@
 
 <script>
 'use strict';
-const APP_VERSION='3.10';
+const APP_VERSION='4.0';
 /* ---------- ligação ao Supabase (valores públicos; a segurança está nas regras da base de dados) ---------- */
 const SB_URL='https://omolyswdppccrxsdcpgb.supabase.co';
 const SB_KEY='sb_publishable_j8Yh8fq3r5pgtYWMdeh16Q_1QnIGWvP';
@@ -968,6 +1017,13 @@ function renderInstall(){
   });
 }
 
+/* ---------- PC: ecrã largo (≥1000 px) ---------- */
+const mqWide=matchMedia('(min-width:1000px)');
+const isWide=()=>mqWide.matches;
+document.body.classList.toggle('wide', isWide());
+mqWide.addEventListener('change',()=>{ document.body.classList.toggle('wide', isWide());
+  if (view==='vList') renderList(); else if (view==='vEdit' && cur) renderEdit(); });
+
 /* ---------- navegação ---------- */
 const TABS=['vList','vStats','vSettings'];
 let view='vList', cur=null, curCar=null, statsLvl={y:null,m:null};
@@ -991,6 +1047,7 @@ function show(v){
   document.body.classList.toggle('has-nav', top);
   document.body.classList.toggle('has-fab', v==='vList' && !selecting);
   document.body.classList.toggle('has-bar', v==='vEdit');
+  for (const id of ['vLogin','vList','vEdit','vStats','vCar','vSettings']) document.body.classList.toggle('v-'+id, id===v);
 }
 function go(st, replace){
   (replace ? history.replaceState : history.pushState).call(history, st, '', '#'+st.v.slice(1).toLowerCase());
@@ -1059,6 +1116,7 @@ async function renderList(){
   renderOwnFilt();
   const list=docs.filter(d=>matchQ(d)&&matchF(d)&&matchOwn(d));
   if (!list.length){ box.append(h('p',{class:'muted'},'Nenhum orçamento encontrado.')); return; }
+  if (isWide()) return box.append(listTable(list));
   const byMonth=groupBy(list,d=>docDate(d).slice(0,7));
   for (const [ym,g] of byMonth){
     const [y,m]=ym.split('-');
@@ -1078,6 +1136,37 @@ async function renderList(){
     }
     box.append(ul);
   }
+}
+/* PC: tabela com colunas ordenáveis */
+let sortK='data', sortDir=-1;
+const LCOLS=[
+  ['data','Data', d=>docDate(d), d=>fmtDate(docDate(d))],
+  ['matricula','Matrícula', d=>d.matricula||'', d=>d.matricula||'—', 'mat'],
+  ['viatura','Viatura', d=>[d.marca,d.modelo].filter(Boolean).join(' ')],
+  ['oficina','Oficina', d=>d.oficina||''],
+  ['mecanico','Mecânico', d=>d.assinatura||''],
+  ['criado','Criado por', d=>nomeDe(d.criadoPor)||''],
+  ['estado','Estado', d=>STAGES.indexOf(status(d)), d=>chip(STATUS[status(d)],'st-'+status(d))],
+  ['total','Total', d=>calc(d).total||0, d=>money(calc(d).total), 'num'],
+];
+function listTable(list){
+  const col=LCOLS.find(c=>c[0]===sortK)||LCOLS[0];
+  const rows=[...list].sort((a,b)=>{ const x=col[2](a), y=col[2](b);
+    return (typeof x==='number' ? x-y : String(x).localeCompare(String(y),'pt')) * sortDir || docDate(b).localeCompare(docDate(a)); });
+  const th=c=>h('th',{class:c[4]==='num'?'num':null,title:'Ordenar',onclick:()=>{ if (sortK===c[0]) sortDir=-sortDir; else { sortK=c[0]; sortDir=(c[0]==='data'||c[0]==='total')?-1:1; } renderList(); }},
+    c[1], sortK===c[0] ? (sortDir<0?' ▾':' ▴') : '');
+  const tb=h('tbody');
+  for (const d of rows){
+    const tr=h('tr',{class:selected.has(d.id)?'sel':null, onclick:()=>{ if (selecting) toggleSel(d.id); else openDoc(d); }},
+      selecting ? h('td',{}, h('input',{type:'checkbox',checked:selected.has(d.id),tabindex:'-1',style:'pointer-events:none'})) : null,
+      ...LCOLS.map(c=>{ const val=(c[3]||c[2])(d); return h('td',{class:c[4]||null,title:typeof val==='string'?val:null}, val===''?'—':val); }));
+    tb.append(tr);
+  }
+  const t=agg(rows);
+  return h('table',{class:'ltable'},
+    h('thead',{}, h('tr',{}, selecting?h('th',{}):null, ...LCOLS.map(th))),
+    tb,
+    h('tfoot',{}, h('tr',{}, selecting?h('td'):null, h('td',{colspan:String(LCOLS.length-1)}, `${rows.length} orçamento(s)`), h('td',{class:'num'}, money(t.total)))));
 }
 function attachPress(li,d){
   let t=null, fired=false, sx=0, sy=0;
@@ -1172,7 +1261,9 @@ const card=(title,...kids)=>h('div',{class:'card'}, title?h('h2',{},title):null,
 const fold=(title,...kids)=>h('details',{class:'card fold'}, h('summary',{},title), ...kids);
 
 function renderEdit(){
-  const v=$('#vEdit'); v.replaceChildren();
+  const root=$('#vEdit'); root.replaceChildren();
+  const v=h('div',{class:'edcol'});
+  root.append(isWide() ? h('div',{class:'split'}, h('div',{class:'dpane',id:'dpane'}), v) : v);
   if (cur.erro) v.append(h('div',{class:'alert err'}, '⚠️ '+cur.erro,
     cur.fotos.length ? h('div',{class:'row',style:'margin-top:8px'}, h('button',{class:'btn primary',onclick:()=>readPhoto(0)},'📖 Ler novamente')) : null));
   v.append(h('div',{id:'dupBox'}));
@@ -1188,7 +1279,7 @@ function renderEdit(){
   v.append(
     h('div',{class:'card',id:'valCard'}),
     card('Resumo', h('div',{id:'avisos'}), h('div',{class:'sum',id:'sum'})),
-    card('Fotos', h('div',{class:'thumbs',id:'thumbs'}),
+    h('div',{class:'card fotos-card'}, h('h2',{},'Fotos'), h('div',{class:'thumbs',id:'thumbs'}),
       h('div',{class:'row edit-only',style:'margin-top:10px'},
         h('label',{class:'btn'},'📷 Foto', h('input',{type:'file',accept:'image/*',capture:'environment',hidden:true,onchange:addPhotoInput})),
         h('label',{class:'btn'},'🖼️ Galeria', h('input',{type:'file',accept:'image/*',hidden:true,onchange:addPhotoInput})),
@@ -1221,6 +1312,30 @@ function renderEdit(){
     h('details',{class:'card fold',style:'margin-top:12px',ontoggle:e=>{ if (e.target.open) renderHist(); }}, h('summary',{},'Histórico'), h('div',{id:'histBox',class:'small'},'A carregar…'))
   );
   renderVal(); renderThumbs(); renderPecas(); renderSummary(); renderDupes(); renderShareCard(); applyLock();
+}
+/* PC: foto/PDF grande à esquerda, com zoom, para conferir sem scroll */
+let dIdx=0, dZoom=0, dURL=null;
+const DZOOM=[['fit','Ajustar'],['100','100%'],['150','150%'],['200','200%']];
+async function renderDocPane(){
+  const p=$('#dpane'); if (!p || !cur) return;
+  if (dIdx>=cur.fotos.length) dIdx=0;
+  const add=(lbl,accept,cap)=>h('label',{class:'btn edit-only',style:'padding:5px 10px;font-size:13px'},lbl, h('input',{type:'file',accept,capture:cap||null,hidden:true,onchange:addPhotoInput}));
+  const bar=h('div',{class:'dbar'},
+    ...cur.fotos.map((f,i)=>h('button',{class:i===dIdx?'on':null,onclick:()=>{ dIdx=i; renderDocPane(); }}, cur.fotos.length>1?`Pág. ${i+1}`:'Foto')),
+    h('span',{style:'flex:1'}),
+    ...(cur.fotos.length ? DZOOM.map(([k,l],i)=>h('button',{class:i===dZoom?'on':null,onclick:()=>{ dZoom=i; renderDocPane(); }},l)) : []),
+    cur.fotos.length ? h('button',{title:'Abrir em ecrã inteiro',onclick:()=>openViewer(dIdx)},'⛶') : null);
+  const stage=h('div',{class:'dstage'+(DZOOM[dZoom][0]==='fit'?' fit':'')});
+  p.replaceChildren(bar, stage);
+  if (!cur.fotos.length){
+    stage.append(h('div',{class:'dempty muted'}, h('p',{},'Sem foto nem PDF.'), h('div',{class:'row'}, add('🖼️ Imagem','image/*'), add('📄 PDF','application/pdf,.pdf'))));
+    applyLock(); return;
+  }
+  const img=h('img',{alt:'Folha do orçamento',onclick:()=>{ dZoom=(dZoom+1)%DZOOM.length; renderDocPane(); }});
+  const z=DZOOM[dZoom][0]; if (z!=='fit') img.style.width=z+'%';
+  stage.append(img);
+  try{ const b=await fotoBlob(cur.fotos[dIdx]); if (dURL) URL.revokeObjectURL(dURL); dURL=URL.createObjectURL(b); img.src=dURL; }
+  catch(e){ stage.replaceChildren(h('div',{class:'dempty muted'},'Não consegui abrir a foto: '+errMsg(e))); }
 }
 function applyLock(){
   const locked=isLocked(cur) || !canEdit(cur);
@@ -1297,6 +1412,7 @@ async function reabrir(){
 
 const thumbURLs=[];
 function renderThumbs(){
+  renderDocPane();
   const t=$('#thumbs'); thumbURLs.splice(0).forEach(u=>URL.revokeObjectURL(u)); t.replaceChildren();
   if (!cur.fotos.length){ t.append(h('p',{class:'muted',style:'margin:0'},'Sem fotos.')); return; }
   cur.fotos.forEach((f,i)=>{
