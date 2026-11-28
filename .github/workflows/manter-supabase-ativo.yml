@@ -1,0 +1,27 @@
+# Mantém o projeto Supabase (plano gratuito) ativo: o Supabase pausa projetos
+# sem atividade na base de dados durante 7 dias. Corre todos os dias.
+name: Manter Supabase ativo
+
+on:
+  schedule:
+    - cron: "17 6 * * *"   # todos os dias às 06:17 UTC
+  workflow_dispatch: {}    # permite correr à mão (Actions → Run workflow)
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Registar atividade na base de dados
+        env:
+          SB_URL: https://omolyswdppccrxsdcpgb.supabase.co
+          SB_KEY: sb_publishable_j8Yh8fq3r5pgtYWMdeh16Q_1QnIGWvP   # chave pública (a mesma da app)
+        run: |
+          for i in 1 2 3; do
+            code=$(curl -s -o resp.txt -w '%{http_code}' -X POST "$SB_URL/rest/v1/rpc/manter_ativo" \
+              -H "apikey: $SB_KEY" -H "Content-Type: application/json" -d '{}')
+            echo "Tentativa $i: HTTP $code"; cat resp.txt; echo
+            [ "$code" = "200" ] && exit 0
+            sleep 30
+          done
+          echo "::error::O Supabase não respondeu. Pode estar pausado: abre supabase.com e carrega em Restore."
+          exit 1

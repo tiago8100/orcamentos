@@ -359,3 +359,25 @@ create or replace function public.limpa_leituras() returns trigger language plpg
 begin delete from leituras where em < now() - interval '90 days'; return null; end $$;
 drop trigger if exists leituras_limpa on public.leituras;
 create trigger leituras_limpa after insert on public.leituras for each statement execute function public.limpa_leituras();
+
+-- ---------- 9. Manter o projeto ativo (plano gratuito pausa ao fim de 7 dias sem atividade) ----------
+-- Uma tarefa diária no GitHub (Actions → "Manter Supabase ativo") chama manter_ativo(),
+-- que escreve a hora na base de dados. Só mexe nesta tabela de uma linha.
+create table if not exists public.atividade (
+  id     int primary key default 1 check (id = 1),
+  em     timestamptz not null default now(),
+  vezes  bigint not null default 0
+);
+insert into public.atividade (id) values (1) on conflict (id) do nothing;
+alter table public.atividade enable row level security;
+drop policy if exists "admin vê atividade" on public.atividade;
+create policy "admin vê atividade" on public.atividade for select to authenticated using (public.e_admin());
+grant select on public.atividade to authenticated;
+revoke all on public.atividade from anon;
+
+create or replace function public.manter_ativo() returns timestamptz
+language sql volatile security definer set search_path = public as $$
+  update atividade set em = now(), vezes = vezes + 1 where id = 1 returning em;
+$$;
+revoke all on function public.manter_ativo() from public;
+grant execute on function public.manter_ativo() to anon, authenticated;

@@ -356,7 +356,7 @@
 
 <script>
 'use strict';
-const APP_VERSION='3.9';
+const APP_VERSION='3.10';
 /* ---------- ligação ao Supabase (valores públicos; a segurança está nas regras da base de dados) ---------- */
 const SB_URL='https://omolyswdppccrxsdcpgb.supabase.co';
 const SB_KEY='sb_publishable_j8Yh8fq3r5pgtYWMdeh16Q_1QnIGWvP';
@@ -1872,6 +1872,12 @@ async function renderSpace(){
   box.replaceChildren(
     h('div',{},`Base de dados: ${mb(data.base_dados_bytes)} de 500 MB`), bar(data.base_dados_bytes, 500*1048576),
     h('div',{},`Fotos: ${mb(data.fotos_bytes)} de 1 GB`), bar(data.fotos_bytes, 1024*1048576));
+  // sinal diário do GitHub que impede o Supabase gratuito de pausar
+  let at=null; try{ ({data:at}=await sb.from('atividade').select('em').eq('id',1).maybeSingle()); }catch(e){}
+  const horas=at?.em ? (Date.now()-new Date(at.em))/36e5 : null;
+  box.append(h('div',{style:'margin-top:4px'}, horas==null
+    ? '⚪ Manter ativo: ainda sem sinal (falta correr o SQL ou a tarefa no GitHub).'
+    : `${horas<=36?'🟢':'🔴'} Manter ativo: último sinal ${new Date(at.em).toLocaleString('pt-PT',{dateStyle:'short',timeStyle:'short'})}`+(horas>36?' — a tarefa diária no GitHub parou.':'')));
 }
 let cleanSel=new Set();
 $('#btnCleanFind').onclick=async()=>{
