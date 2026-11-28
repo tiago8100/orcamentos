@@ -43,9 +43,9 @@
   /* lista */
   #q{margin-bottom:10px}
   .chips{display:flex;gap:6px;flex-wrap:wrap}
-  #chips{margin-bottom:12px;gap:5px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-right:-14px;padding-right:14px}
-  #chips::-webkit-scrollbar{display:none}
-  #chips .chip-btn{flex:0 0 auto;padding:6px 10px}
+  #chips{margin-bottom:12px;gap:4px;flex-wrap:nowrap}
+  #chips .chip-btn{flex:1 1 0;min-width:0;padding:5px 2px;font-size:12px;border-radius:12px;flex-direction:column;gap:0;line-height:1.2}
+  #chips .chip-btn .n{display:block;margin:0;font-size:11px;font-weight:600}
   .chip-btn{flex:1 1 auto;padding:6px 4px;border-radius:16px;font-size:12.5px;white-space:nowrap}
   .chip-btn.on{background:var(--accent);border-color:var(--accent);color:#fff}
   .chip{font-size:12px;padding:2px 8px;border-radius:12px;background:var(--bg);border:1px solid var(--line);white-space:nowrap}
@@ -79,7 +79,7 @@
   .v{font-weight:700;white-space:nowrap}
   /* ações e navegação */
   #fab{position:fixed;display:flex;z-index:6}
-  .pc-only{display:none!important}
+  .pc-only,.pc-txt{display:none!important}
   @media (max-width:999px){
     #fab{right:16px;bottom:calc(var(--nav-h) + var(--safe) + 14px);flex-direction:column;align-items:flex-end;gap:10px}
     #fabMain{border-radius:28px;padding:14px 22px;font-size:17px;box-shadow:0 4px 14px rgba(0,0,0,.25)}
@@ -96,7 +96,7 @@
   .install-box.slim{display:flex;align-items:center;gap:8px;padding:8px 10px 8px 14px}
   .install-box.slim button{padding:6px 12px;font-size:14px}
   .install-box.slim .x{border:0;background:transparent;color:var(--muted);padding:4px 8px}
-  .chip-btn .n{opacity:.75;font-weight:400;margin-left:3px}
+  .chip-btn .n{opacity:.8;font-weight:400;margin-left:3px}
   ul.list li.kb{border-color:var(--accent)}
   #hoverPrev{position:fixed;z-index:30;pointer-events:none;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:4px;box-shadow:0 8px 24px rgba(0,0,0,.25)}
   #hoverPrev img{display:block;max-width:260px;max-height:340px;border-radius:6px}
@@ -208,12 +208,15 @@
     body.has-nav #nav button span{font-size:15px}
     body.has-nav #nav button.on{background:var(--info-bg)}
     body.has-nav #nav button:hover{background:var(--bg)}
-    #fab{left:0;bottom:0;width:var(--side);flex-direction:column;padding:12px 10px 16px}
-    #fabMain{display:none}
-    #fabMenu{display:flex;flex-direction:column;gap:8px}
-    #fabMenu::before{content:'Novo orçamento';font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.03em;padding:0 4px}
-    #fabMenu>*{justify-content:flex-start;padding:9px 12px}
-    .pc-only{display:flex!important}
+    body.has-nav #nav{padding-top:76px}
+    #fab{left:10px;top:66px;width:calc(var(--side) - 20px);flex-direction:column-reverse;justify-content:flex-end;z-index:7}
+    #fabMain{width:100%;padding:12px;font-size:15px;border-radius:12px;box-shadow:0 2px 8px rgba(0,0,0,.15)}
+    #fabMenu{display:none;flex-direction:column;gap:2px;margin-top:6px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:6px;box-shadow:0 8px 24px rgba(0,0,0,.2)}
+    #fab.open #fabMenu{display:flex}
+    #fabMenu>*{justify-content:flex-start;padding:9px 12px;border:0;background:transparent;color:var(--ink);font-weight:400}
+    #fabMenu>*:hover{background:var(--bg)}
+    #fabMenu>label:first-child{display:none}
+    .pc-only{display:flex!important} .pc-txt{display:inline!important} .ph-only{display:none}
     #moreFilt{margin-bottom:10px;flex-wrap:nowrap}
     #moreFilt select{flex:1}
     .ltable tbody tr.kb{background:var(--info-bg);box-shadow:inset 3px 0 0 var(--accent)}
@@ -244,7 +247,8 @@
     .ltable .num{text-align:right;font-variant-numeric:tabular-nums}
     .ltable tfoot td{font-weight:700;border-bottom:0;background:var(--bg)}
     .ltable .mat{font-weight:600}
-    #chips{flex-wrap:wrap} .chip-btn{flex:0 0 auto;padding:6px 14px}
+    #chips{flex-wrap:wrap} #chips .chip-btn,.chip-btn{flex:0 0 auto;padding:6px 14px;flex-direction:row;gap:4px;font-size:12.5px;border-radius:16px}
+    #chips .chip-btn .n{display:inline;font-weight:400}
     /* orçamento: foto à esquerda, dados à direita */
     body.v-vEdit main{max-width:none;padding-left:24px;padding-right:24px}
     .split{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(420px,1fr);gap:20px;align-items:start}
@@ -381,7 +385,7 @@
 <div id="fab" hidden>
   <div id="fabMenu">
     <label class="btn primary">📷 Foto<input type="file" accept="image/*" capture="environment" id="inCam" hidden></label>
-    <label class="btn">🖼️ Galeria<input type="file" accept="image/*" id="inGal" hidden></label>
+    <label class="btn"><span class="ph-only">🖼️ Galeria</span><span class="pc-txt">🖼️ Imagem</span><input type="file" accept="image/*" id="inGal" hidden></label>
     <label class="btn">📄 PDF<input type="file" accept="application/pdf,.pdf" id="inPdf" hidden></label>
     <button id="btnManual">✍️ Manual</button>
   </div>
@@ -448,7 +452,7 @@
 
 <script>
 'use strict';
-const APP_VERSION='4.1';
+const APP_VERSION='4.1.1';
 /* ---------- ligação ao Supabase (valores públicos; a segurança está nas regras da base de dados) ---------- */
 const SB_URL='https://omolyswdppccrxsdcpgb.supabase.co';
 const SB_KEY='sb_publishable_j8Yh8fq3r5pgtYWMdeh16Q_1QnIGWvP';
@@ -1219,7 +1223,7 @@ async function renderList(){
   catch(e){ $('#listBox').replaceChildren(h('div',{class:'alert err'},'Não consegui carregar os orçamentos: '+errMsg(e))); return; }
   const base=docs.filter(d=>matchQ(d)&&matchOwn(d)&&matchExtra(d));
   $('#chips').replaceChildren(...FILTS.map(([k,l])=>{ const n=base.filter(d=>matchF(d,k)).length;
-    return h('button',{class:'chip-btn'+(filt===k?' on':''),onclick:()=>{ filt=k; kbIdx=-1; renderList(); }},l, k!=='todos'&&n ? h('span',{class:'n'},`(${n})`) : null); }));
+    return h('button',{class:'chip-btn'+(filt===k?' on':''),onclick:()=>{ filt=k; kbIdx=-1; renderList(); }},h('span',{},l), h('span',{class:'n'}, isWide()?(k==='todos'?'':`(${n})`):String(n))); }));
   renderMoreFilt(docs);
   const box=$('#listBox'); box.replaceChildren(); lastOrder=[];
   if (!docs.length){ box.append(h('div',{class:'card muted'},'Ainda não tens orçamentos. Toca em ＋ Novo para fotografar, escolher da galeria, abrir um PDF ou preencher à mão.')); return; }
@@ -1361,9 +1365,12 @@ for (const id of ['inCam','inGal','inPdf']){
   $('#'+id).addEventListener('change', e=>{ const f=e.target.files[0]; e.target.value=''; fabClose(); if (f) newFromPhoto(f); });
 }
 /* telemóvel: um só botão "＋ Novo" que abre as 4 opções */
-const fabClose=()=>{ $('#fab').classList.remove('open'); $('#fabMain').textContent='＋ Novo'; };
-$('#fabMain').onclick=()=>{ const o=$('#fab').classList.toggle('open'); $('#fabMain').textContent=o?'✕ Fechar':'＋ Novo'; };
+const fabLbl=()=>isWide()?'＋ Novo orçamento':'＋ Novo';
+const fabClose=()=>{ $('#fab').classList.remove('open'); $('#fabMain').textContent=fabLbl(); };
+$('#fabMain').onclick=()=>{ const o=$('#fab').classList.toggle('open'); $('#fabMain').textContent=o&&!isWide()?'✕ Fechar':fabLbl(); };
 $('#fab').addEventListener('click',e=>{ if (e.target===e.currentTarget) fabClose(); });
+document.addEventListener('click',e=>{ if (isWide() && $('#fab').classList.contains('open') && !$('#fab').contains(e.target)) fabClose(); });
+mqWide.addEventListener('change',fabClose); fabClose();
 document.querySelectorAll('#fabMenu label').forEach(l=>l.addEventListener('click',()=>setTimeout(fabClose,300)));
 $('#btnManual').onclick=async()=>{
   fabClose();
