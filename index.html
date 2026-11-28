@@ -38,6 +38,7 @@
   details.fold>summary{font-size:14px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.03em;cursor:pointer;list-style:none;display:flex;justify-content:space-between}
   details.fold>summary::after{content:'▾'} details.fold[open]>summary::after{content:'▴'}
   details.fold[open]>summary{margin-bottom:10px}
+  details.fold>summary .cnt{margin-left:6px;margin-right:auto;font-weight:400;text-transform:none}
   details.adv>summary{cursor:pointer;color:var(--accent);margin:6px 0 10px}
   /* lista */
   #q{margin-bottom:10px}
@@ -258,19 +259,18 @@
       <p class="muted small" style="margin-top:0">Com quem partilhar os orçamentos novos que criares (podes mudar em cada orçamento).</p>
       <div id="shareDefBox"></div>
     </div>
-    <div class="card" id="adminLeituras" hidden>
-      <h2>Leituras</h2>
+    <details class="card fold" id="adminLeituras" hidden>
+      <summary>Leituras <span id="leiturasCount" class="cnt"></span></summary>
       <div id="leiturasBox" class="small muted">A carregar…</div>
-    </div>
+    </details>
     <div class="card" id="adminTest" hidden>
       <h2>Dados de teste</h2>
       <div id="testBox"></div>
     </div>
-    <div class="card" id="adminUsers" hidden>
-      <h2>Utilizadores</h2>
+    <details class="card fold" id="adminUsers" hidden>
+      <summary>Utilizadores <span id="usersCount" class="cnt"></span></summary>
       <div id="usersBox"></div>
-
-    </div>
+    </details>
     <div class="card" id="adminClean" hidden>
       <h2>Espaço e limpeza</h2>
       <div id="spaceBox" class="small muted">A calcular o espaço usado…</div>
@@ -356,7 +356,7 @@
 
 <script>
 'use strict';
-const APP_VERSION='3.8';
+const APP_VERSION='3.8.1';
 /* ---------- ligação ao Supabase (valores públicos; a segurança está nas regras da base de dados) ---------- */
 const SB_URL='https://omolyswdppccrxsdcpgb.supabase.co';
 const SB_KEY='sb_publishable_j8Yh8fq3r5pgtYWMdeh16Q_1QnIGWvP';
@@ -2006,6 +2006,7 @@ async function renderLeituras(){
   let data=null, error=null;
   try{ ({data,error}=await sb.from('leituras').select('*').gte('em',desde).order('em',{ascending:false}).limit(500)); }catch(e){ error=e; }
   if (error || !data){ box.textContent='Ainda sem registo de leituras (falta atualizar a base de dados ou a função no Supabase).'; return; }
+  $('#leiturasCount').textContent=data.length?`(${data.length} em 7 dias)`:'';
   if (!data.length){ box.textContent='Nenhuma leitura nos últimos 7 dias.'; return; }
   const ok=data.filter(x=>x.estado===200), seg=v=>`${(v/1000).toLocaleString('pt-PT',{maximumFractionDigits:1})} s`;
   const med=a=>{ if(!a.length) return 0; const b=[...a].sort((x,y)=>x-y); return b[Math.floor(b.length/2)]; };
@@ -2045,6 +2046,7 @@ async function callFn(body){
 }
 function renderUsers(){
   const box=$('#usersBox'); box.replaceChildren();
+  $('#usersCount').textContent=`(${Object.keys(perfisMap).length})`;
   for (const p of Object.values(perfisMap).sort((a,b)=>(a.nome||'').localeCompare(b.nome||''))){
     const sel=h('select',{style:'max-width:140px'}, h('option',{value:'admin'},'Administrador'), h('option',{value:'utilizador'},'Utilizador'));
     sel.value=p.papel;
