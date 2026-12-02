@@ -454,7 +454,7 @@
 
 <script>
 'use strict';
-const APP_VERSION='4.1.2';
+const APP_VERSION='4.1.3';
 /* ---------- ligação ao Supabase (valores públicos; a segurança está nas regras da base de dados) ---------- */
 const SB_URL='https://omolyswdppccrxsdcpgb.supabase.co';
 const SB_KEY='sb_publishable_j8Yh8fq3r5pgtYWMdeh16Q_1QnIGWvP';
@@ -2640,11 +2640,23 @@ $('#loginForm').addEventListener('submit', async e=>{
 sb.auth.onAuthStateChange((ev)=>{ if (ev==='SIGNED_OUT') showLogin(); });
 sb.auth.getSession().then(({data:{session}})=> session ? boot(session) : showLogin());
 document.addEventListener('visibilitychange',()=>{ if (!document.hidden && me && view==='vList' && !selecting) allDocs(true).then(renderList).catch(()=>{}); });
+/* o perfil (ex.: passou a Gestor) atualiza-se sem sair e voltar a entrar */
+let perfilVisto=0;
+async function atualizaPerfil(){
+  if (!me || Date.now()-perfilVisto<60000) return; perfilVisto=Date.now();
+  const antes=me.papel; try{ await loadPerfis(); }catch{ return; }
+  if (me.papel!==antes){ toast('O teu perfil mudou para '+((PAPEIS.find(x=>x[0]===me.papel)||[])[1]||me.papel)+'.'); if (view==='vEdit' && cur) renderEdit(); else if (view==='vSettings') route({v:'vSettings'}); }
+}
+addEventListener('focus',atualizaPerfil);
+document.addEventListener('visibilitychange',()=>{ if (!document.hidden) atualizaPerfil(); });
 if ('serviceWorker' in navigator){
   const hadCtrl=!!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(reg=>{
     reg.update().catch(()=>{});
     document.addEventListener('visibilitychange',()=>{ if (!document.hidden) reg.update().catch(()=>{}); });
+    // no PC a janela fica aberta dias sem ficar escondida: procura versão nova ao voltar à janela e de 15 em 15 min
+    addEventListener('focus',()=>reg.update().catch(()=>{}));
+    setInterval(()=>reg.update().catch(()=>{}), 15*60*1000);
   }).catch(()=>{});
   navigator.serviceWorker.addEventListener('controllerchange',()=>{ if (hadCtrl && !window._reloaded){ window._reloaded=true; location.reload(); } });
 }
