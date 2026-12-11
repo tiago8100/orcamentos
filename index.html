@@ -6,8 +6,9 @@
 <meta name="theme-color" content="#1f3a5f">
 <title>Orçamentos Auto</title>
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icon-192.png">
-<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="icon" href="icon-192.png" sizes="192x192">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
 <style>
   :root{
@@ -454,7 +455,7 @@
 
 <script>
 'use strict';
-const APP_VERSION='4.1.3';
+const APP_VERSION='4.2';
 /* ---------- ligação ao Supabase (valores públicos; a segurança está nas regras da base de dados) ---------- */
 const SB_URL='https://omolyswdppccrxsdcpgb.supabase.co';
 const SB_KEY='sb_publishable_j8Yh8fq3r5pgtYWMdeh16Q_1QnIGWvP';
@@ -703,6 +704,7 @@ Trabalha com cuidado, linha a linha, e só depois preenche os valores. Regras:
 - Matrícula portuguesa: 6 caracteres em 3 pares separados por hífen, num destes formatos: AA-00-AA, 00-AA-00, 00-00-AA ou AA-00-00 (letras maiúsculas). Em "texto_matricula" escreve o que está na folha; em "matricula" a versão corrigida.
 - Marca: usa o nome oficial da marca (ex.: Suzuki, Renault, Peugeot, Citroën, Volkswagen, Mercedes-Benz, BMW, Toyota, Nissan, Fiat, Opel, Ford, Seat, Skoda, Kia, Hyundai, Dacia, Mazda, Honda, Audi, Volvo, Mitsubishi). Modelo: o nome do modelo dessa marca (ex.: Suzuki Ignis, Swift, Vitara). Em "texto_marca_modelo" escreve o que está na folha.
 - "+ IVA" significa iva_incluido=false; "IVA incluído" significa true.
+- sem_iva=true só se a folha disser claramente que não tem IVA (ex.: "isento de IVA", "sem IVA", "IVA 0%"); caso contrário false.
 - data no formato AAAA-MM-DD (as datas na folha estão em DD/MM/AAAA). Os orçamentos são recentes: o ano é quase sempre o atual (${new Date().getFullYear()}). Cuidado para não confundir 2026 com 2016 ou 2020 na letra à mão.
 - Campo em branco ou inexistente: null. Não inventes valores.
 - Em notas_leitura, em português, indica valores que foram difíceis de ler (ou null).`;
@@ -713,9 +715,9 @@ const SCHEMA={type:'OBJECT',properties:{
   pecas:{type:'ARRAY',items:{type:'OBJECT',properties:{texto:{type:'STRING'},descricao:{type:'STRING'},quantidade:nNum,valor:nNum,riscado:{type:'BOOLEAN'}},
     required:['texto','descricao','riscado'],propertyOrdering:['texto','descricao','quantidade','valor','riscado']}},
   material_escrito:nNum, mo_horas:nNum, mo_preco_hora:nNum, mo_total:nNum, total_escrito:nNum,
-  iva_incluido:{type:'BOOLEAN',nullable:true}, observacoes:nStr, notas_leitura:nStr
+  iva_incluido:{type:'BOOLEAN',nullable:true}, sem_iva:{type:'BOOLEAN',nullable:true}, observacoes:nStr, notas_leitura:nStr
 }, required:['pecas'],
-propertyOrdering:['oficina','nipc','morada','cliente','texto_marca_modelo','marca','modelo','texto_matricula','matricula','kms','data','assinatura','pecas','material_escrito','mo_horas','mo_preco_hora','mo_total','total_escrito','iva_incluido','observacoes','notas_leitura']};
+propertyOrdering:['oficina','nipc','morada','cliente','texto_marca_modelo','marca','modelo','texto_matricula','matricula','kms','data','assinatura','pecas','material_escrito','mo_horas','mo_preco_hora','mo_total','total_escrito','iva_incluido','sem_iva','observacoes','notas_leitura']};
 const TEXT_FIELDS=['oficina','nipc','morada','cliente','marca','modelo','matricula','kms','data','assinatura','observacoes','notas_leitura'];
 const NUM_FIELDS=['mo_horas','mo_preco_hora','mo_total','material_escrito','total_escrito'];
 
@@ -830,6 +832,15 @@ function nomeProprio(v){
   return t.toLocaleLowerCase('pt-PT').split(' ').map((w,i)=> i>0&&MINUSC.has(w) ? w : w.replace(/(^|[-'])(\p{L})/gu,(m,a,b)=>a+b.toLocaleUpperCase('pt-PT'))).join(' ');
 }
 const semAcentos=v=>String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim().replace(/\s+/g,' ');
+/* Oficinas: agrupa sem maiúsculas/acentos; as que não têm oficina ficam em "Sem oficina" */
+const SEM_OF='Sem oficina';
+function oficinaNomes(docs){
+  const cont=new Map();
+  for (const d of docs){ const n=String(d.oficina||'').trim().replace(/\s+/g,' '); const k=semAcentos(n); if (!k) continue;
+    const m=cont.get(k)||new Map(); m.set(n,(m.get(n)||0)+1); cont.set(k,m); }
+  const nomes=new Map([...cont].map(([k,m])=>[k,[...m].sort((a,b)=>b[1]-a[1])[0][0]]));
+  return d=>{ const k=semAcentos(d.oficina); return k ? nomes.get(k) : SEM_OF; };
+}
 /* chave para agrupar (sem maiúsculas nem acentos) e nome a mostrar (o mais usado) */
 let mecNomes=new Map();
 function mecDe(d){ const k=semAcentos(d.assinatura); return k ? (mecNomes.get(k)||nomeProprio(d.assinatura)) : '—'; }
@@ -860,6 +871,7 @@ function normalize(x){
   for (const k of TEXT_FIELDS) o[k]= x[k]==null||x[k]==='' ? null : String(x[k]);
   for (const k of NUM_FIELDS) o[k]=parseNum(x[k]);
   o.iva_incluido = x.iva_incluido===true;
+  o.sem_iva = x.sem_iva===true;
   o.matricula=normPlate(o.matricula);
   if (o.assinatura) o.assinatura=nomeProprio(o.assinatura);
   const anoOk=corrigeAno(o.data);
@@ -909,7 +921,7 @@ function calc(d){
   const mo = parseNum(d.mo_total) ?? moCalc ?? 0;
   const base=r2(material+mo);
   const pct=parseNum(d.iva_pct) ?? 23;
-  const iva = d.iva_incluido ? 0 : r2(base*pct/100);
+  const iva = (d.sem_iva || d.iva_incluido) ? 0 : r2(base*pct/100);
   const total=r2(base+iva);
   const avisos=[];
   const me=parseNum(d.material_escrito), te=parseNum(d.total_escrito), mt=parseNum(d.mo_total);
@@ -1424,7 +1436,9 @@ function renderEdit(){
   if (isLocked(cur)) v.append(h('div',{class:'alert info'}, status(cur)==='pago' ? '🔒 Orçamento pago e finalizado — só de leitura.' : (isAdmin() ? '🔒 Valores bloqueados. Para alterar, usa ↩︎ Reabrir.' : '🔒 Valores bloqueados. Só um administrador ou gestor pode reabrir.')));
 
   const recalcMO=()=>{ const a=parseNum(cur.mo_horas), b=parseNum(cur.mo_preco_hora); if (a!=null&&b!=null){ cur.mo_total=r2(a*b); $('#moTotal').value=plain(cur.mo_total); } };
-  const ivaChk=h('input',{type:'checkbox',checked:cur.iva_incluido,onchange:e=>{ cur.iva_incluido=e.target.checked; changed(); }});
+  const ivaSel=h('select',{id:'ivaModo',onchange:e=>{ const m=e.target.value; cur.sem_iva=m==='sem'; cur.iva_incluido=m==='incluido'; changed(); }},
+    h('option',{value:'acresce'},'Acresce IVA'), h('option',{value:'incluido'},'IVA já incluído nos valores'), h('option',{value:'sem'},'Sem IVA'));
+  ivaSel.value = cur.sem_iva ? 'sem' : cur.iva_incluido ? 'incluido' : 'acresce';
 
   v.append(
     h('div',{class:'card',id:'valCard'}),
@@ -1441,7 +1455,7 @@ function renderEdit(){
     card('Mão de obra',
       h('div',{class:'grid2'}, field('Horas','mo_horas',{num:true,after:recalcMO}), field('Preço/hora (€)','mo_preco_hora',{num:true,after:recalcMO})),
       h('div',{class:'grid2'}, field('Total (€)','mo_total',{num:true,id:'moTotal'}), field('Mecânico','assinatura'))),
-    card('Resumo', h('div',{id:'avisos'}), h('div',{class:'sum',id:'sum'})),
+    card('Resumo', h('div',{id:'avisos'}), h('label',{class:'fld',style:'margin-bottom:8px'}, h('span',{},'IVA'), ivaSel), h('div',{class:'sum',id:'sum'})),
     h('div',{class:'card fotos-card'}, h('h2',{},'Fotos'), h('div',{class:'thumbs',id:'thumbs'}),
       h('div',{class:'row edit-only',style:'margin-top:10px'},
         h('label',{class:'btn'},'📷 Foto', h('input',{type:'file',accept:'image/*',capture:'environment',hidden:true,onchange:addPhotoInput})),
@@ -1452,7 +1466,7 @@ function renderEdit(){
     card('Partilha', h('div',{id:'shareBox'})),
     fold('Valores escritos na folha',
       h('div',{class:'grid2'}, field('Material (€)','material_escrito',{num:true}), field('Total (€)','total_escrito',{num:true})),
-      h('div',{class:'grid2'}, field('IVA (%)','iva_pct',{num:true}), h('label',{class:'fld'}, h('span',{},'IVA já incluído'), ivaChk))),
+      h('div',{class:'grid2'}, field('IVA (%)','iva_pct',{num:true}))),
     fold('Oficina',
       field('Nome','oficina'), field('NIPC','nipc',{im:'numeric'}), field('Morada','morada'), field('Observações','observacoes',{area:true})),
     h('div',{class:'row'},
@@ -1495,7 +1509,7 @@ async function renderDocPane(){
 }
 function applyLock(){
   const locked=isLocked(cur) || !canEdit(cur);
-  document.querySelectorAll('#vEdit .card:not(#valCard) input, #vEdit .card:not(#valCard) textarea').forEach(e=>e.disabled=locked);
+  document.querySelectorAll('#vEdit .card:not(#valCard) input, #vEdit .card:not(#valCard) textarea, #ivaModo').forEach(e=>e.disabled=locked);
   document.querySelectorAll('#vEdit .edit-only').forEach(e=>e.hidden=locked);
   document.querySelectorAll('#vEdit .del-only').forEach(e=>e.hidden=!canDelete(cur));
   $('#dupBox').hidden=locked;
@@ -1626,12 +1640,12 @@ function renderSummary(){
   if (sum) sum.replaceChildren(
     h('span',{},'Peças'), h('span',{},money(c.material)),
     h('span',{},'Mão de obra'+(parseNum(cur.mo_horas)!=null?` (${plain(cur.mo_horas)} h)`:'')), h('span',{},money(c.mo)),
-    h('span',{},'Total s/ IVA'), h('span',{},money(c.base)),
-    h('span',{}, cur.iva_incluido ? 'IVA (incluído)' : `IVA ${plain(c.pct)}%`), h('span',{}, cur.iva_incluido ? '—' : money(c.iva)),
+    ...(cur.sem_iva ? [] : [h('span',{},'Total s/ IVA'), h('span',{},money(c.base)),
+    h('span',{}, cur.iva_incluido ? 'IVA (incluído)' : `IVA ${plain(c.pct)}%`), h('span',{}, cur.iva_incluido ? '—' : money(c.iva))]),
     h('span',{class:'big'},'Total'), h('span',{class:'big'},money(c.total)));
   const bar=$('#editBar');
   bar.replaceChildren(
-    h('div',{}, h('div',{class:'small muted'},'Total c/ IVA'),
+    h('div',{}, h('div',{class:'small muted'}, cur.sem_iva ? 'Total (sem IVA)' : 'Total c/ IVA'),
       h('div',{class:'small'}, c.avisos.length ? '⚠️ não bate com a folha' : STATUS[status(cur)])),
     h('div',{class:'big'}, money(c.total)));
   bar.onclick=()=>$('#sum')?.scrollIntoView({behavior:'smooth',block:'center'});
@@ -1843,6 +1857,12 @@ async function renderStats(){
   if (cars.length) v.append(card('Viaturas — detalhe', ...cars.map(([k,g,x])=>h('div',{class:'grow',onclick:()=>go({v:'vCar',plate:k})},
     h('div',{class:'main'}, h('div',{class:'t'},k+' ›'), h('div',{class:'s'},[[g[0].marca,g[0].modelo].filter(Boolean).join(' '),`${x.n} orç.`].filter(Boolean).join(' · '))),
     h('div',{class:'v'},money(x.total))))));
+  const ofDe=oficinaNomes(sel);
+  const ofs=[...groupBy(sel,ofDe)].map(([k,g])=>[k,agg(g)]).sort((a,b)=>(a[0]===SEM_OF)-(b[0]===SEM_OF) || b[1].total-a[1].total);
+  if (ofs.length){
+    v.append(card('Por oficina'+(ofs.length>10?' (top 10)':''), barChart(ofs.slice(0,10).map(([k,x])=>({label:k, values:[x.total]})),{horizontal:true, colors:['#B5651D']})));
+    v.append(card('Oficinas — detalhe', table(['Oficina','Orç.','Peças','M. obra','Total'], ofs.map(([k,x])=>[k,x.n,money(x.pecas),money(x.mo),money(x.total)]))));
+  }
   v.append(card('Por mecânico', barChart(mecTop,{horizontal:true, colors:['#1D7A46']})));
   const mec=[...groupBy(sel,mecDe)].map(([k,g])=>[k,agg(g)]).sort((a,b)=>b[1].total-a[1].total);
   v.append(card('Mecânicos — detalhe', table(['Mecânico','Orç.','Horas','M. obra','Total'], mec.map(([k,x])=>[k,x.n,plain(x.horas),money(x.mo),money(x.total)]))));
@@ -1989,6 +2009,10 @@ async function buildXlsx(docs, desc={}){
   // Mecânicos
   atualizaMecNomes(docs); const mec=[...groupBy(docs,mecDe)].map(([k,g])=>{ const x=agg(g); return {mec:k, n:x.n, horas:x.horas, mo:x.mo, total:x.total}; }).sort((x,y)=>y.total-x.total);
   table('Mecânicos', [{h:'Mecânico',k:'mec',w:18},{h:'Orçamentos',k:'n',w:11},{h:'Horas',k:'horas',w:7},{h:'Mão de obra',k:'mo',w:12,f:E},{h:'Total c/ IVA',k:'total',w:12,f:E}], mec, {totals:['n','horas','mo','total']});
+  // Oficinas
+  const ofDeX=oficinaNomes(docs);
+  const ofx=[...groupBy(docs,ofDeX)].map(([k,g])=>{ const x=agg(g); return {of:k, n:x.n, pecas:x.pecas, mo:x.mo, total:x.total}; }).sort((a,b)=>(a.of===SEM_OF)-(b.of===SEM_OF) || b.total-a.total);
+  table('Oficinas', [{h:'Oficina',k:'of',w:28},{h:'Orçamentos',k:'n',w:11},{h:'Peças',k:'pecas',w:12,f:E},{h:'Mão de obra',k:'mo',w:12,f:E},{h:'Total c/ IVA',k:'total',w:12,f:E}], ofx, {totals:['n','pecas','mo','total']});
   // Viaturas
   const car=[...groupBy(docs,d=>normPlate(d.matricula)||'—')].map(([k,g])=>{ const x=agg(g), l=g[g.length-1]; return {mat:k, vi:[l.marca,l.modelo].filter(Boolean).join(' '), n:x.n, pecas:x.pecas, mo:x.mo, total:x.total}; }).sort((x,y)=>y.total-x.total);
   table('Viaturas', [{h:'Matrícula',k:'mat',w:11},{h:'Viatura',k:'vi',w:20},{h:'Orçamentos',k:'n',w:11},{h:'Peças',k:'pecas',w:12,f:E},{h:'Mão de obra',k:'mo',w:12,f:E},{h:'Total c/ IVA',k:'total',w:12,f:E}], car, {totals:['n','pecas','mo','total']});

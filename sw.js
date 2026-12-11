@@ -1,7 +1,7 @@
 // Muda este número sempre que publicares uma versão nova.
-const CACHE = 'orcamentos-v34';
+const CACHE = 'orcamentos-v35';
 const LIBS = 'orcamentos-libs-v1';   // bibliotecas externas com versão fixa (leitor de PDF): guardadas de vez
-const ASSETS = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
+const ASSETS = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon.svg', './apple-touch-icon.png'];
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS.map(u => new Request(u, {cache: 'reload'}))))); });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE && k !== LIBS && k !== 'fotos-v1').map(k => caches.delete(k)))).then(() => self.clients.claim()));
