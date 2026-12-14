@@ -455,7 +455,7 @@
 
 <script>
 'use strict';
-const APP_VERSION='4.2';
+const APP_VERSION='4.2.1';
 /* ---------- ligação ao Supabase (valores públicos; a segurança está nas regras da base de dados) ---------- */
 const SB_URL='https://omolyswdppccrxsdcpgb.supabase.co';
 const SB_KEY='sb_publishable_j8Yh8fq3r5pgtYWMdeh16Q_1QnIGWvP';
@@ -698,7 +698,9 @@ const PROMPT = `Lês orçamentos e faturas de oficinas automóveis portuguesas, 
 Trabalha com cuidado, linha a linha, e só depois preenche os valores. Regras:
 - Para cada linha de peça, escreve primeiro em "texto" exatamente o que está escrito na linha (letra a letra, incluindo números). Depois extrai: descricao, quantidade (número no início da linha; null se não houver), valor (o número escrito no fim da linha, sem multiplicar pela quantidade) e riscado=true se a linha estiver riscada ou anulada.
 - Valores em euros como números com ponto decimal ("9,84" -> 9.84). Confirma cada algarismo; 1/7, 3/8, 5/6 e 0/6 confundem-se facilmente à mão.
-- Ignora linhas vazias, logótipos e o texto impresso do formulário.
+- Ignora linhas vazias e o texto impresso do formulário (mas usa o cabeçalho para identificar a oficina).
+- oficina = a empresa que EMITE o orçamento/fatura (nome no cabeçalho ou logótipo, junto ao NIF/NIPC e morada do emitente). nipc e morada são os dessa empresa.
+- cliente = a pessoa ou empresa a quem o orçamento se destina (campo "Cliente", "Exmo.(s) Sr.(s)", "Nome"). Nunca ponhas o nome do cliente em oficina. Se não conseguires identificar a oficina, oficina=null.
 - material_escrito e total_escrito: os totais escritos à mão na folha (ex.: "Material 243,12", "Total 378,12 + IVA"). Servem para verificar: a soma dos valores das linhas não riscadas deve dar o material_escrito. Se não der, volta a ler as linhas com atenção antes de responder.
 - Mão de obra, por exemplo "3x45=135": mo_horas=3, mo_preco_hora=45, mo_total=135.
 - Matrícula portuguesa: 6 caracteres em 3 pares separados por hífen, num destes formatos: AA-00-AA, 00-AA-00, 00-00-AA ou AA-00-00 (letras maiúsculas). Em "texto_matricula" escreve o que está na folha; em "matricula" a versão corrigida.
@@ -866,6 +868,23 @@ function corrigeAno(iso){
   }
   return null;
 }
+/* Oficina: se a leitura não a encontrou, ou pôs lá o nome de um cliente conhecido, usa a oficina habitual
+   (a mais usada nos orçamentos já guardados) e avisa nas notas da leitura. */
+function corrigeOficina(o){
+  const docs=[...(docsCache ? docsCache.values() : [])];
+  const cont=new Map(), clientes=new Set();
+  for (const d of docs){ const k=semAcentos(d.oficina); if (k) cont.set(k,{n:(cont.get(k)?.n||0)+1, nome:d.oficina.trim()}); const c=semAcentos(d.cliente); if (c) clientes.add(c); }
+  const hab=[...cont.values()].sort((a,b)=>b.n-a.n)[0];
+  const k=semAcentos(o.oficina), kc=semAcentos(o.cliente);
+  const eCliente = k && (k===kc || (clientes.has(k) && !(cont.get(k)?.n>=2)));
+  if (eCliente && !o.cliente) o.cliente=o.oficina;
+  if ((!k || eCliente) && hab && semAcentos(hab.nome)!==k){
+    const motivo = eCliente ? `"${o.oficina}" é cliente, não oficina` : 'a oficina não estava legível';
+    o.notas_leitura=[o.notas_leitura, `${motivo[0].toUpperCase()+motivo.slice(1)}; assumi a oficina ${hab.nome}. Confirma.`].filter(Boolean).join(' ');
+    o.oficina=hab.nome;
+  } else if (eCliente) o.oficina=null;
+  return o;
+}
 function normalize(x){
   const o={};
   for (const k of TEXT_FIELDS) o[k]= x[k]==null||x[k]==='' ? null : String(x[k]);
@@ -901,7 +920,7 @@ async function readSmart(blob, signal){
     if (i>0 && tries[0].diag.segundos>20) break;   // já demorou muito: fica a primeira leitura (os avisos mostram o que não bate)
     if (i>0) busy(true,'Os totais não batem — a ler outra vez com mais atenção…', busyCtl);
     const {data,diag}=await readSheet(blob, levels[i], signal);
-    const o=normalize(data); const mm=mismatch(o);
+    const o=corrigeOficina(normalize(data)); const mm=mismatch(o);
     tries.push({o,diag,mm});
     if (mm===null || mm<0.01) break;
   }
