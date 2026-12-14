@@ -455,7 +455,7 @@
 
 <script>
 'use strict';
-const APP_VERSION='4.2.1';
+const APP_VERSION='4.2.2';
 /* ---------- ligação ao Supabase (valores públicos; a segurança está nas regras da base de dados) ---------- */
 const SB_URL='https://omolyswdppccrxsdcpgb.supabase.co';
 const SB_KEY='sb_publishable_j8Yh8fq3r5pgtYWMdeh16Q_1QnIGWvP';
@@ -870,7 +870,13 @@ function corrigeAno(iso){
 }
 /* Oficina: se a leitura não a encontrou, ou pôs lá o nome de um cliente conhecido, usa a oficina habitual
    (a mais usada nos orçamentos já guardados) e avisa nas notas da leitura. */
+const OFICINA_FIXA='Detalhe Automóvel Business, Lda';   // todos os orçamentos são desta oficina
 function corrigeOficina(o){
+  if (OFICINA_FIXA){
+    const k=semAcentos(o.oficina);
+    if (k && k!==semAcentos(OFICINA_FIXA) && !o.cliente) o.cliente=o.oficina;   // o que leu como oficina era o cliente
+    o.oficina=OFICINA_FIXA; return o;
+  }
   const docs=[...(docsCache ? docsCache.values() : [])];
   const cont=new Map(), clientes=new Set();
   for (const d of docs){ const k=semAcentos(d.oficina); if (k) cont.set(k,{n:(cont.get(k)?.n||0)+1, nome:d.oficina.trim()}); const c=semAcentos(d.cliente); if (c) clientes.add(c); }
